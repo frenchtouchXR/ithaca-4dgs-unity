@@ -9,6 +9,8 @@ animated 4D-splat actors, rendered together in the same scene.
 Since version **0.2.0**, the package also imports the scenes made in the ITHACA web editor **« Mes Montages »** as
 editable URP scenes (menu **ITHACA ▸ Importer un montage…**), with the captured people **relit by Unity lights**,
 **URP shadows** in both directions (people ↔ meshes and ground), **gaze at camera** and the montage **effects**.
+Since **0.2.1**, an imported montage also plays in **Android / Meta Quest** builds (its files are copied from the APK
+to the device on the first launch).
 
 [![Screenshot](docs/Images/Screenshot_1.webp)](docs/Images/Screenshot_1.webp)
 
@@ -156,8 +158,9 @@ Requires URP 17 (Unity 6000.0); glTFast 6.19 is installed automatically with the
 4. Scrub the time with **ITHACA ▸ Montage** (Edit mode: renders, fades, lights and effects follow), or press Play.
 5. For spot / point light shadows, use **ITHACA ▸ Utiliser l'asset URP de l'export** (additional light shadows and
    soft shadows), or enable them in your own URP asset.
-6. Builds: the imported files are copied into StreamingAssets at build time (tested on Windows). A montage cannot
-   be played from an Android / Quest APK yet.
+6. Builds: the imported files are copied into StreamingAssets at build time (Windows, Android / Quest). On Android,
+   they are copied once from the APK to the device storage on the first launch (`MontageCopie`, 0.2.1): the montage
+   waits for the copy, free space is checked first, `MontageCopie.Supprimer()` deletes the copy.
 
 Archive format: [`docs/format_archive_unity.md`](Packages/com.frenchtouchfactory.ithaca-4dgs/docs/format_archive_unity.md).
 

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+### Imported montages in Android / Meta Quest builds
+- The files of an imported montage (4D / 3D sequences, gaze rig weights) are copied into StreamingAssets at build
+  time, with their list, sizes and a build version (`StreamingAssets/ITHACA/montages_fichiers.json`). On Android they
+  stay compressed inside the APK, so on the first launch `MontageCopie` streams them (`UnityWebRequest` →
+  `DownloadHandlerFile`, never the whole file in memory) to `Application.persistentDataPath/ITHACA/Montages/<name>/`.
+  A complete copy of the same build is not made again; a new build copies again. The montage clock waits for the
+  copy (`MontageTimeline.progressionCopie`, `statusCopie`). Free disk space is checked first, with a clear message
+  when it is too small. `MontageCopie.Supprimer()` (or the « Supprimer la copie locale des montages » context menu of
+  `MontageTimeline`) deletes the copy. Other platforms are unchanged (files read in place).
+- The Android build warning « montage not playable in an APK » is removed.
+
 ## [0.2.0] - 2026-12-12
 
 ### Import of ITHACA « Mes Montages » scenes (URP)

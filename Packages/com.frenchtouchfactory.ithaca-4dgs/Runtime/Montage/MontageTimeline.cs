@@ -65,6 +65,7 @@ namespace GaussianSplatting4D.Runtime
         public static string Chemin(string rel)
         {
             if (string.IsNullOrEmpty(rel) || Path.IsPathRooted(rel) || rel.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return rel;
+            if (MontageCopie.Active) return MontageCopie.Local(rel);       // Android : copie locale des fichiers de l'APK
             if (Application.isEditor) return Path.GetFullPath(rel);
             // construction : StreamingAssets/<chemin>, puis dossier du projet d'origine (essais sur la même machine)
             var sa = Path.Combine(Application.streamingAssetsPath, rel);
@@ -101,6 +102,16 @@ namespace GaussianSplatting4D.Runtime
             temps = Mathf.Clamp(temps, inPt, outPt);
             if (Application.isPlaying) Debug.Log($"MONTAGE {name} : {m_Segs.Count} segments, {inPt:0.00}–{outPt:0.00} s");
             if (Application.isPlaying) MontageCaptureJoueur.SiDemande(this);
+            // Android : fichiers des vidéos copiés depuis l'APK avant la lecture (MontageCopie)
+            if (MontageCopie.Active)
+            {
+                var rels = new List<string>();
+                foreach (var s in m_Segs)
+                    if (s && s.sequences != null)
+                        foreach (var q in s.sequences) { rels.Add(q.url); if (!string.IsNullOrEmpty(q.rig)) rels.Add(q.rig); }
+                m_Copie = true;
+                StartCoroutine(MontageCopie.Preparer(rels));
+            }
         }
 
         void Collecter()
@@ -119,6 +130,13 @@ namespace GaussianSplatting4D.Runtime
         }
 
         float Longueur => Mathf.Max(0.05f, outPt - inPt);
+        bool m_Copie;
+        /// <summary>Copie des fichiers du montage (Android) : 0…1 ; message (erreur d'espace disque…).</summary>
+        public float progressionCopie => m_Copie ? MontageCopie.progression : 1;
+        public string statusCopie => m_Copie ? MontageCopie.status : "";
+
+        [ContextMenu("Supprimer la copie locale des montages (Android)")]
+        public void SupprimerCopie() => MontageCopie.Supprimer();
 
         /// <summary>Il se passe quelque chose (lecture, chargement, temps changé) : l'éditeur relance la boucle du jeu.</summary>
         public bool BesoinImages()
@@ -139,6 +157,8 @@ namespace GaussianSplatting4D.Runtime
                 if (!apercuEdition) { if (demarre || m_Segs.Exists(s => s && s.ouvert)) Arreter(); return; }
                 if (m_Segs.Count == 0 || m_Segs.Exists(s => !s) || transform.childCount != m_NbEnfants) { Collecter(); m_NbEnfants = transform.childCount; }
             }
+            // copie des fichiers en cours (ou impossible) : horloge arrêtée, rien n'est ouvert
+            if (m_Copie && !MontageCopie.prete) { attente = true; demarre = false; return; }
             double reel = Time.realtimeSinceStartupAsDouble;
             float dt = Edition ? (float)Math.Min(reel - m_Reel, 0.1) : Mathf.Min(Time.unscaledDeltaTime, 0.1f);
             m_Reel = reel;

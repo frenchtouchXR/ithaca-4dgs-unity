@@ -7,7 +7,7 @@ with temporal playback support for 4D PLY files — 4D rotation models (`t`, `sc
 and velocity models (`time`, `log_duration`, `velocity_*`), detected automatically on import —
 and for the compact **`.ftgsz`** compressed 4D format (about a quarter of the PLY size).
 
-Version 0.2.0 adds the import of ITHACA **« Mes Montages »** scenes as editable URP scenes (menu
+Version 0.2.1 makes imported montages playable in Android / Meta Quest builds. Version 0.2.0 added the import of ITHACA **« Mes Montages »** scenes as editable URP scenes (menu
 **ITHACA ▸ Importer un montage…**), relighting of the splats by Unity lights, URP shadows between splats and meshes,
 gaze at camera and the montage effects (see [Importing an ITHACA montage](#importing-an-ithaca-montage-mes-montages--unity-urp)).
 
@@ -184,6 +184,10 @@ each sequence being prepared in 0.5 s.
    `montage.ithaca-unity.zip` downloaded with « Export to Unity » in Mes Montages.
 3. The editable scene opens (`Assets/ITHACA/Montages/<name>/`): scrub the time with **ITHACA ▸ Montage**, press Play.
 4. For spot / point light shadows, use **ITHACA ▸ Utiliser l'asset URP de l'export** (additional lights shadows + soft shadows).
+5. Builds (Windows, Android / Quest): the files of the montage go into StreamingAssets at build time. On Android they
+   are copied once (streamed, per build version) from the APK to `Application.persistentDataPath/ITHACA/Montages/`
+   on the first launch; the montage clock waits for the copy (`MontageTimeline.progressionCopie`), free space is
+   checked first, and `MontageCopie.Supprimer()` deletes the copy (0.2.1).
 
 ### Color correction and HSV filter
 
