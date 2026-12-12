@@ -69,6 +69,9 @@ namespace GaussianSplatting4D.Runtime
             public int trainImages;
             // poids du rig automatique (07/12/2026, tache Squelette : rig/<sequence>.rig.gz), lien ou chemin ; vide : aucun
             public string rig;
+            // nom du fichier de la sequence (12/12/2026) : cle de la liste de suppressions ; vide : entree retrouvee par le
+            // fichier lui-meme (gaussiennes, taille, empreinte)
+            public string nom;
         }
 
         // cadrage du rendu, regle sur le site : x -> e R (x - pivot) + pivot + position, R = Rz Ry Rx (degres) ; pivot =
@@ -106,6 +109,10 @@ namespace GaussianSplatting4D.Runtime
             public Cadrage cadrage;
             public Gaussian4DColorFilters.Colorimetrie colorimetrie;   // colorimetrie et filtre HSV regles sur le site
             public Fichier fichier;      // rendu en un seul fichier .4dgs (sans liste de sequences : ouvert par son index)
+            // liste de suppressions de gaussiennes de la plateforme (12/12/2026, Utils/GaussianRemovals.cs) : lien ou chemin
+            // de la liste (partages) ; ou la liste elle-meme (index .4dgs, montages importes)
+            public string suppressions;
+            [NonSerialized] public Utils.GaussianRemovals removals;
             [NonSerialized] public Trajectoire trajectoire;
             [NonSerialized] public List<SonPlage> sonsPlage;   // .4dgs : pistes son, plages d'octets du fichier
         }
@@ -152,6 +159,7 @@ namespace GaussianSplatting4D.Runtime
             public float prepRate;           // depart : sequences pretes par seconde
             public float playRate;           // depart : sequences lues par seconde
             public int sortsSkipped;         // tris evites (camera immobile, instant inchange) depuis l'ouverture
+            public int removedGaussians;     // gaussiennes ignorees (liste de suppressions) dans la derniere sequence preparee
         }
 
         [Tooltip("Objet de la scene avec Gaussian4DSplatRenderer et Gaussian4DPlayer deja regles (shaders, melange) ; desactive, sert de modele aux sequences chargees")]
@@ -267,6 +275,7 @@ namespace GaussianSplatting4D.Runtime
                 total = idx.images, fps = idx.fps > 0 ? idx.fps : 30, decalage_son = idx.decalage_son,
                 cadrage = idx.cadrage,
                 colorimetrie = idx.colorimetrie,
+                removals = Utils.GaussianRemovals.Parse(json),           // liste de suppressions de l'index (12/12/2026)
                 trajectoire = Trajectoire.Lire(json),
                 sequences = Array.ConvertAll(idx.sequences, b => new SequenceInfo { url = url, format = b.encodage == "trgz1" ? "trgz" : "ftgsz", premiere = b.premiere, images = b.images, offset = b.offset, octets = b.octets,
                                                                                   trainPremiere = b.entrainement_images > 0 ? b.entrainement_premiere : b.premiere, trainImages = b.entrainement_images }),
@@ -537,6 +546,23 @@ namespace GaussianSplatting4D.Runtime
             {
                 Fail("rendu ou modele de lecteur absent");
                 yield break;
+            }
+            // liste de suppressions de gaussiennes (12/12/2026) : lue une fois, avant la premiere sequence ; illisible : ignoree
+            if (rendu.removals == null && !string.IsNullOrEmpty(rendu.suppressions))
+            {
+                string texte = null;
+                if (IsRemote(rendu.suppressions))
+                {
+                    using var rq = UnityWebRequest.Get(rendu.suppressions);
+                    if (!string.IsNullOrEmpty(userAgent)) rq.SetRequestHeader("User-Agent", userAgent);
+                    yield return rq.SendWebRequest();
+                    if (rq.result == UnityWebRequest.Result.Success) texte = rq.downloadHandler.text;
+                }
+                else
+                    try { texte = File.ReadAllText(rendu.suppressions.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(rendu.suppressions).LocalPath : rendu.suppressions); }
+                    catch (Exception) { texte = null; }
+                try { rendu.removals = Utils.GaussianRemovals.Parse(texte); } catch (Exception) { rendu.removals = null; }
+                if (texte != null && rendu.removals == null) Debug.LogWarning("[Gaussian4DSequencePlayer] liste de suppressions illisible : ignoree");
             }
             m_Scene = new GameObject("Scene").transform;
             m_Scene.SetParent(transform, false);
@@ -1056,17 +1082,29 @@ namespace GaussianSplatting4D.Runtime
             int total = rendu.total;
             bool zones = m_Zones.Length > 0;
             int maxSH = skipUnusedSH ? Mathf.Clamp(template.m_SHOrder, 0, 3) : 3;
+            // gaussiennes ignorees (liste de suppressions, 12/12/2026) : entree de ce fichier, decodee ici (petite)
+            byte[] retirees = null;
+            if (rendu.removals != null)
+                try
+                {
+                    var lp = path.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(path).LocalPath : path;
+                    var en = rendu.removals.Find(info.nom, lp);
+                    if (en != null) retirees = Utils.GaussianRemovals.Decode(en);
+                }
+                catch (Exception x) { Debug.LogWarning($"[Gaussian4DSequencePlayer] suppressions de la sequence {seq + 1} ignorees : {x.Message}"); }
             var task = GaussianSplatRuntimeLoader.PrepareAsync(path, quality, p =>
             {
                 if (p.temporalFormat == GaussianSplatAsset.TemporalFormat.Trigs) RecalerTrigs(p, info, total);
                 if (zones) ElargirFenetre(p, info, total);
                 GaussianSplatRuntimeLoader.ComputePlayWindow(p);
-            }, maxSH);
+            }, maxSH, retirees);
             while (!task.IsCompleted) yield return null;
             if (e.gen != m_Gen || !m_Entrees.TryGetValue(seq, out var deja) || deja != e) yield break;    // fermee ou liberee entre-temps
             if (task.IsFaulted) { Fail($"sequence {seq + 1} : {task.Exception?.GetBaseException().Message}"); yield break; }
             lastPrepareSeconds = (float)chrono.Elapsed.TotalSeconds;
             var prep = task.Result;
+            stats.removedGaussians = prep.removed;
+            if (prep.removed > 0) Debug.Log($"[Gaussian4DSequencePlayer] sequence {seq + 1} : {prep.removed} gaussiennes ignorees (liste de suppressions), {prep.splatCount} gardees");
             if (!m_Cadree) { ApplyCadrage(prep.robustMin, prep.robustMax); m_Cadree = true; }
             e.prep = prep;
             // poids du rig automatique (07/12/2026) : lus a cote, ranges dans l'ordre de l'asset ; absents ou illisibles :

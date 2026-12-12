@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Gaussian removal list of the ITHACA platform (2026-12-12)
+- `Utils/GaussianRemovals.cs`: the non-destructive removal list saved with the platform's "Gaussian selector" is read
+  from a share (`suppressions` link), a `.4dgs` index or an imported montage (`MontageSegment.suppressionsJson`), and the
+  listed gaussians of each sequence file are dropped in `GaussianSplatRuntimeLoader.Prepare` before the Morton order
+  (`order` keeps the rank in the file, so automatic rig weights stay right). Entries are matched by file name, else by
+  gaussian count, file size and FNV-1a hash of the first 64 KiB; an entry that no longer matches is ignored.
+- `SequenceInfo.nom`, `RenduInfo.suppressions`, `Stats.removedGaussians`; batch test `Editor/SuppressionsEssai.cs`.
+
 ## [0.2.1] - 2026-12-12
 
 ### Imported montages in Android / Meta Quest builds

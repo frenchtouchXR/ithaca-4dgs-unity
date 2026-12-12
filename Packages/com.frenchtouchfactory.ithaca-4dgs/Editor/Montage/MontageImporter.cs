@@ -233,6 +233,8 @@ namespace GaussianSplatting4D.Editor
                 var d = $"{dossier}/rendus/{Propre(kv.Key)}";
                 if (r.ContainsKey("manifeste")) r["manifeste"] = Local(MontageJson.Texte(r, "manifeste"), $"{d}/manifest.json", true);
                 if (r.ContainsKey("squelette")) r["squelette"] = Local(MontageJson.Texte(r, "squelette"), $"{d}/squelette.json");
+                // liste de suppressions de gaussiennes (12/12/2026) : relue à chaque import (elle change sans que le rendu change)
+                if (r.TryGetValue("suppressions", out var su) && su is string) r["suppressions"] = Local(MontageJson.Texte(r, "suppressions"), $"{d}/suppressions.json", true);
                 foreach (var cle in new[] { "sequences", "scenes" })
                 {
                     var o = MontageJson.Objet(r, cle);
@@ -611,6 +613,7 @@ namespace GaussianSplatting4D.Editor
                 ms.sequences = new[] { new Gaussian4DSequencePlayer.SequenceInfo { url = url, format = Format(url), premiere = 0, images = 1 } };
                 ms.cadrageJson = cadrage is Dictionary<string, object> ? MontageJson.Ecrire(cadrage) : "";
                 ms.colorimetrieJson = colo is Dictionary<string, object> ? MontageJson.Ecrire(colo) : "";
+                ms.suppressionsJson = rd != null ? Suppressions(rd) : "";
                 return;
             }
             if (rd == null || MontageJson.Texte(rd, "k") != "4d") { Debug.LogWarning($"MONTAGE rendu 4DGS absent : {s.prod}"); return; }
@@ -630,6 +633,7 @@ namespace GaussianSplatting4D.Editor
                     url = url, format = Format(url), premiere = ff - f0, images = (int)MontageJson.Nombre(q, "n_frames"),
                     trainPremiere = (int)MontageJson.Nombre(q, "train_first_frame", ff) - f0, trainImages = (int)MontageJson.Nombre(q, "train_n_frames"),
                     rig = rigs != null && rigs.TryGetValue(fichier, out var rr) && rr is string rs ? rs : "",
+                    nom = fichier,
                 });
             }
             ms.sequences = seqs.ToArray();
@@ -637,6 +641,7 @@ namespace GaussianSplatting4D.Editor
             ms.fps = (float)MontageJson.Nombre(man, "fps", 30); if (ms.fps <= 0) ms.fps = 30;
             ms.cadrageJson = rd.TryGetValue("cadrage", out var cd) && cd is Dictionary<string, object> ? MontageJson.Ecrire(cd) : "";
             ms.colorimetrieJson = rd.TryGetValue("colorimetrie", out var cl) && cl is Dictionary<string, object> ? MontageJson.Ecrire(cl) : "";
+            ms.suppressionsJson = Suppressions(rd);
             var sq = MontageJson.Texte(rd, "squelette");
             if (!string.IsNullOrEmpty(sq)) ms.squelette = AssetDatabase.LoadAssetAtPath<TextAsset>(sq);
             if (s.regard && !ms.squelette) Debug.LogWarning($"MONTAGE regard caméra sans squelette : {s.prod}");
@@ -650,6 +655,16 @@ namespace GaussianSplatting4D.Editor
                     if (clip) sources.Add(Source(ms.transform, "Son " + clip.name, clip));
                 }
             ms.sources = sources.ToArray();
+        }
+
+        // liste de suppressions de gaussiennes du rendu (12/12/2026) : fichier local (copie téléchargée ou de l'archive),
+        // gardée telle quelle dans le segment (comme la colorimétrie) ; absente ou illisible : aucune
+        static string Suppressions(Dictionary<string, object> rd)
+        {
+            var c = MontageJson.Texte(rd, "suppressions");
+            if (string.IsNullOrEmpty(c) || !File.Exists(c)) return "";
+            try { var t = File.ReadAllText(c); return GaussianSplatting4D.Runtime.Utils.GaussianRemovals.Parse(t) != null ? t : ""; }
+            catch (Exception) { return ""; }
         }
 
         static string Format(string url) => Path.GetExtension((url ?? "").Split('?')[0]).ToLowerInvariant() == ".trgz" ? "trgz" : "ftgsz";

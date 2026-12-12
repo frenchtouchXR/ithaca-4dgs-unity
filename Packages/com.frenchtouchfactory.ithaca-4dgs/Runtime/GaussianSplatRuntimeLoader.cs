@@ -32,6 +32,7 @@ namespace GaussianSplatting4D.Runtime
             public int temporalFrames, temporalFirstFrame, temporalSegments;
             public bool isTemporal;
             public int[] order;                    // numero dans le fichier de chaque gaussienne de l'asset (rig automatique)
+            public int removed;                    // gaussiennes ignorees par la liste de suppressions (GaussianRemovals)
             public Hash128 dataHash;
             public byte[] chunk, pos, other, color, sh, temporal;
             // plage de lecture (fenetre des sequences, FreeTimeGS et HD 4DGS ; -1 : aucune), ComputePlayWindow
@@ -65,7 +66,9 @@ namespace GaussianSplatting4D.Runtime
         // after : traitement des donnees preparees, sur le meme fil d'arriere-plan (ex. recalage temporel) ;
         // maxSHDegree < 3 : les flux de couleurs au-dela de ce degre ne sont ni decompresses ni decodes (.ftgsz, .trgz ;
         // coefficients laisses a 0, a n'utiliser que si le rendu ne les dessine pas : m_SHOrder <= maxSHDegree)
-        public static Task<Prepared> PrepareAsync(string filePath, Quality quality, Action<Prepared> after, int maxSHDegree = 3)
+        // removed (12/12/2026, liste de suppressions de la plateforme, Utils/GaussianRemovals.cs) : un octet par gaussienne du
+        // FICHIER, 1 = ignoree ; retirees avant l'ordre de Morton (order garde le numero dans le fichier)
+        public static Task<Prepared> PrepareAsync(string filePath, Quality quality, Action<Prepared> after, int maxSHDegree = 3, byte[] removed = null)
         {
             if (!Application.isEditor)
                 FtgszFileReader.runtimeCacheDir ??= Path.Combine(Application.temporaryCachePath, "Ftgsz");
@@ -74,7 +77,7 @@ namespace GaussianSplatting4D.Runtime
             {
                 try
                 {
-                    var p = Prepare(filePath, quality, true, maxSHDegree);
+                    var p = Prepare(filePath, quality, true, maxSHDegree, removed);
                     after?.Invoke(p);
                     return p;
                 }
@@ -98,13 +101,13 @@ namespace GaussianSplatting4D.Runtime
         // onCurrentThread : sans le systeme de jobs (obligatoire hors du fil principal)
         public static Prepared Prepare(string filePath, Quality quality, bool onCurrentThread) => Prepare(filePath, quality, onCurrentThread, 3);
 
-        public static Prepared Prepare(string filePath, Quality quality, bool onCurrentThread, int maxSHDegree)
+        public static Prepared Prepare(string filePath, Quality quality, bool onCurrentThread, int maxSHDegree, byte[] removed = null)
         {
             Prepared r = null;
             if (onCurrentThread)
-                GaussianSplatAssetBuilder.RunOnCurrentThread(() => r = PrepareCore(filePath, quality, maxSHDegree));
+                GaussianSplatAssetBuilder.RunOnCurrentThread(() => r = PrepareCore(filePath, quality, maxSHDegree, removed));
             else
-                r = PrepareCore(filePath, quality, maxSHDegree);
+                r = PrepareCore(filePath, quality, maxSHDegree, removed);
             return r;
         }
 
@@ -130,17 +133,35 @@ namespace GaussianSplatting4D.Runtime
             if (b > a && (a > 0f || b < 1f)) { p.playStart = a; p.playEnd = b; }
         }
 
-        static Prepared PrepareCore(string filePath, Quality quality, int maxSHDegree)
+        static Prepared PrepareCore(string filePath, Quality quality, int maxSHDegree, byte[] removed = null)
         {
             GaussianFileReader.ReadFile(filePath, out NativeArray<InputSplatData> splats, out TemporalKind kind, out FtgsHeaderInfo ftgs, maxSHDegree);
+            int[] origine = null;
+            int retirees = 0;
+            if (removed != null && removed.Length == splats.Length && kind != TemporalKind.FourC4D)
+            {
+                // liste de suppressions : gaussiennes du fichier retirees avant tout le reste (bornes, Morton, encodage)
+                int garde = 0;
+                for (int i = 0; i < removed.Length; ++i) if (removed[i] == 0) ++garde;
+                if (garde < splats.Length)
+                {
+                    var g = new NativeArray<InputSplatData>(garde, Allocator.Persistent);
+                    origine = new int[garde];
+                    for (int i = 0, j = 0; i < splats.Length; ++i)
+                        if (removed[i] == 0) { g[j] = splats[i]; origine[j++] = i; }
+                    retirees = splats.Length - garde;
+                    splats.Dispose();
+                    splats = g;
+                }
+            }
             try
             {
-                var r = new Prepared { name = Path.GetFileNameWithoutExtension(filePath), splatCount = splats.Length };
+                var r = new Prepared { name = Path.GetFileNameWithoutExtension(filePath), splatCount = splats.Length, removed = retirees };
                 GetFormats(quality, out r.formatPos, out r.formatScale, out r.formatColor, out r.formatSH);
                 RobustBounds(splats, out r.robustMin, out r.robustMax);
                 GaussianSplatAssetBuilder.CalcBounds(splats, out float3 bMin, out float3 bMax);
                 r.boundsMin = bMin; r.boundsMax = bMax;
-                for (int i = 0; i < splats.Length; ++i) { var x = splats[i]; x.ithaca_index = (uint)i; splats[i] = x; }
+                for (int i = 0; i < splats.Length; ++i) { var x = splats[i]; x.ithaca_index = (uint)(origine != null ? origine[i] : i); splats[i] = x; }
                 GaussianSplatAssetBuilder.ReorderMorton(splats, bMin, bMax);
                 r.order = new int[splats.Length];
                 for (int i = 0; i < splats.Length; ++i) r.order[i] = (int)splats[i].ithaca_index;

@@ -80,6 +80,8 @@ namespace GaussianSplatting4D.Runtime
         public Gaussian4DSequencePlayer.SequenceInfo[] sequences;
         [TextArea(1, 4)] public string cadrageJson;
         [TextArea(1, 4)] public string colorimetrieJson;
+        [Tooltip("Liste de suppressions de gaussiennes du rendu (plateforme ITHACA), JSON ; vide : aucune")]
+        [TextArea(1, 4)] public string suppressionsJson;
 
         [Header("Son (pistes du rendu 4DGS ou son importé)")]
         public AudioSource[] sources = Array.Empty<AudioSource>();
@@ -168,6 +170,7 @@ namespace GaussianSplatting4D.Runtime
                     url = MontageTimeline.Chemin(s.url), format = s.format, premiere = s.premiere, images = s.images,
                     trainPremiere = s.trainPremiere, trainImages = s.trainImages,
                     rig = string.IsNullOrEmpty(s.rig) ? null : MontageTimeline.Chemin(s.rig),
+                    nom = s.nom,
                 };
             }
             var info = new Gaussian4DSequencePlayer.RenduInfo { titre = string.IsNullOrEmpty(titre) ? id : titre, total = total, fps = fps > 0 ? fps : 30, sequences = seqs };
@@ -175,6 +178,8 @@ namespace GaussianSplatting4D.Runtime
                 try { info.cadrage = JsonUtility.FromJson<Gaussian4DSequencePlayer.Cadrage>(cadrageJson); } catch (Exception) { info.cadrage = null; }
             if (!string.IsNullOrEmpty(colorimetrieJson))
                 try { info.colorimetrie = JsonUtility.FromJson<Gaussian4DColorFilters.Colorimetrie>(colorimetrieJson); } catch (Exception) { info.colorimetrie = null; }
+            if (!string.IsNullOrEmpty(suppressionsJson))          // liste de suppressions (12/12/2026)
+                try { info.removals = Utils.GaussianRemovals.Parse(suppressionsJson); } catch (Exception) { info.removals = null; }
             if (info.total <= 0) foreach (var q in seqs) info.total = Math.Max(info.total, q.premiere + q.images);
             return info;
         }
