@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gaussian count, file size and FNV-1a hash of the first 64 KiB; an entry that no longer matches is ignored.
 - `SequenceInfo.nom`, `RenduInfo.suppressions`, `Stats.removedGaussians`; batch test `Editor/SuppressionsEssai.cs`.
 
+## [0.2.2] - 2026-12-12
+
+### Gaussian removal list of the ITHACA platform
+- `Utils/GaussianRemovals.cs`: the non-destructive removal list saved by the owner with the platform's
+  « Sélecteur de gaussiennes » (Mes données ▸ Cadrer) is applied when loading: listed gaussians of each sequence file
+  are dropped before the Morton ordering (ranks in the file, checked against the gaussian count, size and FNV-1a hash
+  of the first 64 KiB; an entry that no longer matches is ignored). Same gaussians as the web viewer and the JS player.
+- Read from a share (`suppressions` link), a `.4dgs` index and imported montages (`MontageSegment.suppressionsJson`).
+- Limits: Low Quality (4C4D) sequences and files over 2 GiB keep all their gaussians.
+
 ## [0.2.1] - 2026-12-12
 
 ### Imported montages in Android / Meta Quest builds
