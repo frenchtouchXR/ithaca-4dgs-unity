@@ -7,6 +7,10 @@ with temporal playback support for 4D PLY files — 4D rotation models (`t`, `sc
 and velocity models (`time`, `log_duration`, `velocity_*`), detected automatically on import —
 and for the compact **`.ftgsz`** compressed 4D format (about a quarter of the PLY size).
 
+Version 0.2.0 adds the import of ITHACA **« Mes Montages »** scenes as editable URP scenes (menu
+**ITHACA ▸ Importer un montage…**), relighting of the splats by Unity lights, URP shadows between splats and meshes,
+gaze at camera and the montage effects (see [Importing an ITHACA montage](#importing-an-ithaca-montage-mes-montages--unity-urp)).
+
 See the [full project README](https://github.com/frenchtouchXR/ithaca-4dgs-unity#readme) for
 setup instructions, screenshots, and usage details.
 
@@ -59,7 +63,15 @@ automatically), then assign it to a `Gaussian4DSplatRenderer` with a `Gaussian4D
 - `Runtime/GaussianSplatRuntimeLoader.cs` — loads a `.ftgsz`, `.ply` or `.spz` while the application runs
 - `Runtime/Gaussian4DSequencePlayer.cs` — streams an ITHACA render cut into sequences, with sound
 - `Shaders/Splat4DUtilities.compute` — temporal evaluation (4D rotation conditional covariance, or
-  velocity, temporal opacity and sequence window)
+  velocity, temporal opacity and sequence window), gaze rig and montage effects (`GaussianEffets.hlsl`)
+- `Editor/Montage/MontageImporter.cs` — menu **ITHACA ▸ Importer un montage…**: download (share link / code) or
+  archive (`.zip`), editable URP scene; `Editor/Montage/…` also holds the **ITHACA ▸ Montage** time window
+- `Runtime/Montage/MontageSegment.cs`, `MontageTimeline.cs` — montage items and master clock (Edit and Play mode)
+- `Runtime/Gaussian4DLighting.cs`, `Gaussian4DUnityLights.cs`, `Shaders/Gaussian4DLighting.hlsl` — relighting by
+  the scene's Unity lights
+- `Runtime/Gaussian4DOmbreUrp.cs`, `Shaders/GaussiennesOmbreURP.shader` — splats in the URP shadow maps
+- `Runtime/Gaussian4DGaze.cs` — gaze at camera (automatic rig of the ITHACA « Skeleton » task)
+- `docs/format_archive_unity.md` — format of the `montage.ithaca-unity.zip` archive exported by the website
 
 `Gaussian4DSplatRenderer` has an `sRGB Blending` option (on by default, per object) that
 composites the splats in sRGB like the training renders and the ITHACA browser player; turn it

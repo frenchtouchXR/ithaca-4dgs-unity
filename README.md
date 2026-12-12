@@ -6,6 +6,10 @@ Splatting** (temporal, dynamic scenes), including the compact **`.ftgsz`** compr
 while keeping full compatibility with the original 3D static workflow. A single project can freely mix a static 3D-splat environment with one or more
 animated 4D-splat actors, rendered together in the same scene.
 
+Since version **0.2.0**, the package also imports the scenes made in the ITHACA web editor **« Mes Montages »** as
+editable URP scenes (menu **ITHACA ▸ Importer un montage…**), with the captured people **relit by Unity lights**,
+**URP shadows** in both directions (people ↔ meshes and ground), **gaze at camera** and the montage **effects**.
+
 [![Screenshot](docs/Images/Screenshot_1.webp)](docs/Images/Screenshot_1.webp)
 
 ⚠️ This is a research/production tool built for internal use at French Touch Factory / ITHACA,
@@ -135,6 +139,28 @@ actors in the same scene.
 **Note:** leave `SH Only` unchecked on `Gaussian4DSplatRenderer` — it's a debug visualization
 mode that isolates the spherical-harmonics contribution and forces a grayscale render.
 
+### Importing an ITHACA montage (« Mes Montages » → Unity)
+
+Requires URP 17 (Unity 6000.0); glTFast 6.19 is installed automatically with the package (GLB models).
+
+1. In « Mes Montages » on [ithaca.eu](https://www.ithaca.eu), either share the montage (link or code), or click
+   **Export to Unity** to download a `montage.ithaca-unity.zip` archive (Chrome / Edge write it straight to disk).
+2. In Unity, menu **ITHACA ▸ Importer un montage…** (import a montage): paste the share link or code, or pick the
+   archive. Every file (4D / 3D renders, skeletons, gaze rigs, GLB models, sounds) is copied into
+   `Assets/ITHACA/Montages/<name>/`; the result no longer depends on any download link.
+3. An editable scene opens: one GameObject per montage item, with
+   - 4D / 3D renders lit by the scene lights (`Gaussian4DUnityLights`) and gazing at the camera (`Gaussian4DGaze`);
+   - real Unity `Light`s (sun → Directional, point, spot, ambient → environment lighting);
+   - GLB models with URP Lit materials, Cast / Receive Shadows set from the montage;
+   - sounds, and a camera on the montage start view.
+4. Scrub the time with **ITHACA ▸ Montage** (Edit mode: renders, fades, lights and effects follow), or press Play.
+5. For spot / point light shadows, use **ITHACA ▸ Utiliser l'asset URP de l'export** (additional light shadows and
+   soft shadows), or enable them in your own URP asset.
+6. Builds: the imported files are copied into StreamingAssets at build time (tested on Windows). A montage cannot
+   be played from an Android / Quest APK yet.
+
+Archive format: [`docs/format_archive_unity.md`](Packages/com.frenchtouchfactory.ithaca-4dgs/docs/format_archive_unity.md).
+
 ### Color correction and HSV filter
 
 `Gaussian4DColorFilters` is a separate script with two filters, computed exactly as in the ITHACA platform's web
@@ -159,6 +185,11 @@ adds the script if needed. Uncheck `Use Render Settings` to keep your own settin
 | HD 4DGS | `.trgz` sequences (ITHACA, since 21/11/2026), alone or inside a `.4dgs`: same decoding, then `TemporalFormat.Trigs` — each gaussian keeps its own motion, a rigid screw motion (rotation + translation) whose rate follows a quadratic Bézier curve over its life, evaluated in `Splat4DUtilities.compute` (`_TemporalMode` = 2): centre **and** orientation change over time |
 | Streaming | `Gaussian4DSequencePlayer`: plays an ITHACA render while the application runs (share JSON or single-file `.4dgs`), sequence by sequence, with sound; renders made with a transition between sequences are crossfaded, the others cut as before; constant playback speed, the last picture stays on screen (time and sound waiting) when the next sequence is not ready yet, memory budget held at all times |
 | Compositing | `sRGB Blending` option on `Gaussian4DSplatRenderer` (on by default, per object); the 3D `GaussianSplatRenderer` keeps the original compositing |
+| Montages | Menu **ITHACA ▸ Importer un montage…** (share link / code or `.zip` archive), `MontageSegment` / `MontageTimeline`: editable URP scene, time slider in Edit and Play mode, edit-mode preview of the renders near the current time |
+| Relighting | `Gaussian4DLighting` / `Gaussian4DUnityLights`: splats lit by the Unity lights of the scene (up to 8, 4 with shadows), same formula as the ITHACA web viewer |
+| Shadows | `Gaussian4DOmbreUrp`: splats cast into the URP shadow maps (received by standard URP Lit materials) and receive URP shadows from meshes and other splats |
+| Gaze | `Gaussian4DGaze`: the captured person turns head, neck and torso towards the camera, with the automatic rig of the ITHACA « Skeleton » task |
+| Effects | Dissolve, teleport, evaporation, flames, halo, hologram, sparks, glitch, neon, projected hologram — on each gaussian, driven by the montage time |
 | Namespacing | Everything lives under `GaussianSplatting4D.*` instead of `GaussianSplatting.*`, so both plugins can be installed side by side |
 
 ## License and External Code Used
