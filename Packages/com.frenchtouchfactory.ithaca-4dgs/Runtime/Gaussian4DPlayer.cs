@@ -163,10 +163,12 @@ namespace GaussianSplatting4D.Runtime
 
         void Start()
         {
-            UploadTemporalData();
+            if (temporalDataAsset != null || HasTemporalSource) UploadTemporalData();
             if (m_Renderer != null)
             {
-                m_Renderer.m_Is4D = 1f;
+                // scene 3DGS fixe (03/12/2026) : sans donnees temporelles, rendu 3D statique (m_Is4D = 0) ; avec m_Is4D = 1
+                // le calcul 4D lisait le tampon temporel factice : gaussiennes invisibles
+                m_Renderer.m_Is4D = m_GpuTemporalData != null ? 1f : 0f;
                 SetCurrentTime(previewTime);
             }
             if (playOnStart) Play();
@@ -206,10 +208,11 @@ namespace GaussianSplatting4D.Runtime
             temporalDataAsset = data;
             if (m_Renderer == null) m_Renderer = GetComponent<Gaussian4DSplatRenderer>();
             ApplyAssetTiming();
-            UploadTemporalData();
+            if (data != null || HasTemporalSource) UploadTemporalData();
+            else m_GpuTemporalData = null;
             if (m_Renderer != null)
             {
-                m_Renderer.m_Is4D = 1f;
+                m_Renderer.m_Is4D = m_GpuTemporalData != null ? 1f : 0f;     // scene fixe : 3D statique
                 SetCurrentTime(previewTime);
             }
         }

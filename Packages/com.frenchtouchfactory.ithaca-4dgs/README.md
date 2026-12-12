@@ -165,6 +165,14 @@ Android: they are used when present. `Open(json)` ignores a UTF-8 byte order mar
 On a Quest 3, the Thriller Cat (14 sequences of about 200,000 splats, 2 s each) plays with its sound in sync,
 each sequence being prepared in 0.5 s.
 
+### Importing an ITHACA montage (Mes Montages → Unity, URP)
+1. Install this package from Git (Package Manager ▸ Add package from git URL):
+   `https://github.com/frenchtouchXR/ithaca-4dgs-unity.git?path=Packages/com.frenchtouchfactory.ithaca-4dgs`
+2. Menu **ITHACA ▸ Importer un montage…** (import a montage): paste the share link / code of the montage, or choose the
+   `montage.ithaca-unity.zip` downloaded with « Export to Unity » in Mes Montages.
+3. The editable scene opens (`Assets/ITHACA/Montages/<name>/`): scrub the time with **ITHACA ▸ Montage**, press Play.
+4. For spot / point light shadows, use **ITHACA ▸ Utiliser l'asset URP de l'export** (additional lights shadows + soft shadows).
+
 ### Color correction and HSV filter
 
 `Gaussian4DColorFilters` is a separate script with two filters, computed exactly as in the ITHACA platform's web

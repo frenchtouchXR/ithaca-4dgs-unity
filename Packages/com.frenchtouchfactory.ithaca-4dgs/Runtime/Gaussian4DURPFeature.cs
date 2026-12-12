@@ -50,7 +50,12 @@ namespace GaussianSplatting4D.Runtime
                 internal bool UseOwnDepth;
                 internal float SplatScale;
                 internal Vector2 EyeSize;
+                // cartes d'ombre d'URP de la camera (12/12/2026, export Unity etape 3) : lues par les gaussiennes qui recoivent
+                internal TextureHandle MainShadow, AddShadow;
+                internal int UrpOmbres;
             }
+            static readonly int s_UrpMain = Shader.PropertyToID("_GUrpMainShadow"), s_UrpAdd = Shader.PropertyToID("_GUrpAddShadow"),
+                s_UrpOn = Shader.PropertyToID("_GUrpOn");
             static readonly int s_SplatScale = Shader.PropertyToID("_Gaussian4DSplatScale");
             static readonly int s_CompositeSize = Shader.PropertyToID("_Gaussian4DCompositeSize");
             static readonly System.Collections.Generic.List<Material> s_GroupComposites = new();
@@ -137,6 +142,10 @@ namespace GaussianSplatting4D.Runtime
                     passData.UseOwnDepth = ownDepthNeeded;
                     if (ownDepthNeeded) builder.UseTexture(ownDepth, AccessFlags.Write);
 
+                    passData.UrpOmbres = 0;
+                    if (resourceData.mainShadowsTexture.IsValid()) { passData.MainShadow = resourceData.mainShadowsTexture; builder.UseTexture(passData.MainShadow, AccessFlags.Read); passData.UrpOmbres |= 1; }
+                    if (resourceData.additionalShadowsTexture.IsValid()) { passData.AddShadow = resourceData.additionalShadowsTexture; builder.UseTexture(passData.AddShadow, AccessFlags.Read); passData.UrpOmbres |= 2; }
+                    builder.AllowGlobalStateModification(true);
                     builder.UseTexture(activeColor, AccessFlags.ReadWrite);
                     builder.UseTexture(activeDepth, stereo ? AccessFlags.ReadWrite : AccessFlags.Read);
                     builder.UseTexture(textureHandle, AccessFlags.Write);
@@ -153,6 +162,11 @@ namespace GaussianSplatting4D.Runtime
                         commandBuffer.SetGlobalFloat(s_EyeIndex, -1);
                         commandBuffer.SetGlobalFloat(s_SplatScale, data.SplatScale);
                         commandBuffer.SetGlobalVector(s_CompositeSize, new Vector4(data.EyeSize.x, data.EyeSize.y, 0, 0));
+                        if ((data.UrpOmbres & 1) != 0) commandBuffer.SetGlobalTexture(s_UrpMain, data.MainShadow);
+                        else commandBuffer.SetGlobalTexture(s_UrpMain, Gaussian4DLighting.Vide);
+                        if ((data.UrpOmbres & 2) != 0) commandBuffer.SetGlobalTexture(s_UrpAdd, data.AddShadow);
+                        else commandBuffer.SetGlobalTexture(s_UrpAdd, Gaussian4DLighting.Vide);
+                        commandBuffer.SetGlobalInteger(s_UrpOn, data.UrpOmbres);
                         if (data.Stereo)
                         {
                             RenderStereo(data, commandBuffer);
@@ -264,6 +278,7 @@ namespace GaussianSplatting4D.Runtime
             class Data { internal UniversalCameraData CameraData; internal bool Stereo; }
             static readonly int s_TargetSize = Shader.PropertyToID("_Gaussian4DTargetSize");
             static readonly int s_AuxDepth = Shader.PropertyToID("_Gaussian4DOffscreenDepth");
+            static readonly int s_ShadowPass = Shader.PropertyToID("_Gaussian4DShadowPass");
             internal static int s_LastFrame = -1;
 
             public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
@@ -283,15 +298,28 @@ namespace GaussianSplatting4D.Runtime
                     foreach (var v in Gaussian4DSplatRenderer.offscreenViews)
                     {
                         if (!v.enabled || v.target == null) continue;
-                        int w = v.target.width, h = v.target.height;
-                        cmd.GetTemporaryRT(s_AuxDepth, w, h, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
+                        bool rect = v.viewport.width > 0 && v.viewport.height > 0;
+                        int w = rect ? (int)v.viewport.width : v.target.width, h = rect ? (int)v.viewport.height : v.target.height;
+                        bool temp = v.depthTarget == null;
+                        if (temp) cmd.GetTemporaryRT(s_AuxDepth, v.target.width, v.target.height, 0, FilterMode.Point, GraphicsFormat.R16_SFloat);
                         var ev = new EyeView { view = v.view, gpuProjection = GL.GetGPUProjectionMatrix(v.projection, true),
                                                position = v.view.inverse.GetColumn(3), screenSize = new Vector2(w, h) };
                         cmd.SetGlobalVector(s_TargetSize, new Vector4(w, h, 0, 0));
-                        cmd.SetRenderTarget(new RenderTargetIdentifier[] { v.target, s_AuxDepth }, v.target.depthBuffer);
-                        cmd.ClearRenderTarget(true, true, Color.clear);
-                        system.DrawSplatsForEye(data.CameraData.camera, cmd, 0, n, ev);
-                        cmd.ReleaseTemporaryRT(s_AuxDepth);
+                        cmd.SetRenderTarget(new RenderTargetIdentifier[] { v.target, temp ? new RenderTargetIdentifier(s_AuxDepth) : new RenderTargetIdentifier(v.depthTarget) }, v.target.depthBuffer);
+                        if (v.clear) cmd.ClearRenderTarget(true, true, Color.clear);
+                        if (rect) cmd.SetViewport(v.viewport);
+                        cmd.SetGlobalFloat(s_ShadowPass, v.shadowPass ? 1f : 0f);
+                        Gaussian4DLighting.sansEclairage = v.shadowPass;   // carte d'ombre : ni eclairage ni lecture de l'atlas en cours d'ecriture
+                        system.DrawSplatsForEye(data.CameraData.camera, cmd, 0, n, ev, v.filter);
+                        Gaussian4DLighting.sansEclairage = false;
+                        if (v.extra != null)
+                        {
+                            cmd.SetViewProjectionMatrices(v.view, v.projection);
+                            v.extra(cmd);
+                            if (!data.Stereo) cmd.SetViewProjectionMatrices(data.CameraData.GetViewMatrix(), data.CameraData.GetProjectionMatrix());
+                        }
+                        cmd.SetGlobalFloat(s_ShadowPass, 0f);
+                        if (temp) cmd.ReleaseTemporaryRT(s_AuxDepth);
                         v.after?.Invoke(cmd);
                     }
                     cmd.SetGlobalVector(s_TargetSize, Vector4.zero);

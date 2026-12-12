@@ -1,10 +1,20 @@
 {
   "author": "Aras Pranckevičius (original 3D Gaussian Splatting renderer); French Touch Factory / ITHACA (4D extension)",
-  "dependencies": { "com.unity.burst": "1.8.8", "com.unity.collections": "2.1.4", "com.unity.mathematics": "1.2.6" },
-  "description": "4D Gaussian Splatting rendering and tools (fork of aras-p/UnityGaussianSplatting)",
+  "dependencies": {
+    "com.unity.burst": "1.8.8",
+    "com.unity.collections": "2.1.4",
+    "com.unity.mathematics": "1.2.6",
+    "com.unity.cloud.gltfast": "6.19.0"
+  },
+  "description": "4D Gaussian Splatting rendering and tools (fork of aras-p/UnityGaussianSplatting), with relighting, gaze-at-camera, URP shadows, effects and an importer for ITHACA « Mes Montages » scenes",
   "displayName": "ITHACA 4D Gaussian Splatting",
   "documentationUrl": "https://github.com/frenchtouchXR/ithaca-4dgs-unity#readme",
-  "keywords": [ "unity", "gaussian-splatting", "4d", "ithaca" ],
+  "keywords": [
+    "unity",
+    "gaussian-splatting",
+    "4d",
+    "ithaca"
+  ],
   "license": "MIT",
   "name": "com.frenchtouchfactory.ithaca-4dgs",
   "repository": {
@@ -20,5 +30,5 @@
   ],
   "unity": "6000.0",
   "unityRelease": "77f1",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

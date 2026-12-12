@@ -127,6 +127,113 @@ uint _CKBox;
 float2 _CKH, _CKS, _CKV;
 float4x4 _CKMat;    // repere objet -> cube unite [-1, 1]
 
+// Eclairage et ombres (05/12/2026) : Gaussian4DLighting.hlsl, valeurs de Gaussian4DLighting.cs
+#define G4D_OMBRES_URP
+#include "Gaussian4DLighting.hlsl"
+
+// ombres URP des gaussiennes (12/12/2026, export Unity étape 3) : par gaussienne, centre monde, rayon (sigma monde) et
+// opacité à l'instant dessiné, lus par la passe ShadowCaster d'URP (GaussiennesOmbreURP.shader)
+RWStructuredBuffer<float4> _SplatOmbre;
+uint _SplatOmbreOn;
+uint _GOmbreDebug;
+
+// effets visuels des montages (12/12/2026, export Unity étape 5) : GaussianEffets.hlsl, valeurs de MontageEffets.cs
+#include "GaussianEffets.hlsl"
+
+// ── regard caméra (06/12/2026, Gaussian4DGaze.cs ; même rig que le lecteur JS render/gaze.js) ────────────────────────
+// _Gz (repère objet) : 0 (actif, tau, portée, 0) ; 1–3 quaternions buste, cou, tête (x y z w) ; 4–6 pivots ; 7–21
+// articulations. Poids doux par os (tête, cou, haut du buste + bras, ou immobile), cascade tête → cou → buste.
+float4 _Gz[22];
+static const int GZ_A[13] = { 0, 1, 6, 6, 8, 7, 9, 2, 3, 3, 0, 12, 0 };
+static const int GZ_B[13] = { 1, 2, 7, 8, 10, 9, 11, 3, 4, 5, 12, 14, 13 };
+static const int GZ_G[13] = { 0, 1, 1, 1, 1, 1, 1, 2, 3, 3, 0, 0, 0 };
+float3 GzRot(float4 q, float3 v) { float3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+float4 GzPart(float4 q, float w) { return normalize(lerp(float4(0, 0, 0, 1), q, w)); }
+float3x3 GzMat(float4 q)
+{
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    return float3x3(1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y));
+}
+float GzSeg(float3 p, int a, int b)
+{
+    float3 A = _Gz[7 + a].xyz, ab = _Gz[7 + b].xyz - A;
+    float h = saturate(dot(p - A, ab) / max(dot(ab, ab), 1e-10));
+    return length(p - A - ab * h);
+}
+// tourne p ; renvoie la rotation de la gaussienne (identité hors du rig). 06/12/2026 (même rig que le lecteur JS) :
+// distances aux os de chaque groupe (immobile : bassin, cuisses ; buste : haut du buste, épaules, bras ; cou), transitions
+// douces (tau), sans exponentielle ; tête d'un bloc au-dessus du plan du menton
+float GzMin3(float3 p, int a0, int b0, int a1, int b1, int a2, int b2) { return min(GzSeg(p, a0, b0), min(GzSeg(p, a1, b1), GzSeg(p, a2, b2))); }
+// rig automatique (07/12/2026, rig.py de la tache Squelette) : position s de la gaussienne le long de la chaine immobile ->
+// vertebre (demi-buste) -> buste -> cou -> tete, 16 bits par gaussienne (2 par mot) dans l'ordre des gaussiennes de
+// l'asset ; 0 : aucun poids (rig estime ci-dessous)
+ByteAddressBuffer _GzRig;
+int _GzRigOn;
+float4 GzQmul(float4 a, float4 b) { return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
+float4 GzChain(inout float3 p, int k)
+{
+    float4 q = float4(0, 0, 0, 1);
+    if (k >= 4) { p = _Gz[6].xyz + GzRot(_Gz[3], p - _Gz[6].xyz); q = _Gz[3]; }
+    if (k >= 3) { p = _Gz[5].xyz + GzRot(_Gz[2], p - _Gz[5].xyz); q = GzQmul(_Gz[2], q); }
+    if (k >= 2) { p = _Gz[4].xyz + GzRot(_Gz[1], p - _Gz[4].xyz); q = GzQmul(_Gz[1], q); }
+    else if (k == 1) { float4 qc = GzPart(_Gz[1], 0.5); p = _Gz[4].xyz + GzRot(qc, p - _Gz[4].xyz); q = qc; }
+    return q;
+}
+float3x3 GazeApply(inout float3 p, uint rv)
+{
+    float3x3 I = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+    if (_Gz[0].x == 0) return I;
+    if (rv > 0)
+    {
+        float s = float(rv - 1) * (4.0 / 16382.0);
+        if (s < 1e-4) return I;
+        float k0 = floor(s), f = s - k0;
+        float3 pa = p, pb = p;
+        float4 qa = GzChain(pa, (int)k0), qb = qa;
+        if (f > 1e-4) qb = GzChain(pb, (int)k0 + 1); else pb = pa;
+        p = lerp(pa, pb, f);
+        return GzMat(normalize(lerp(qa, dot(qa, qb) < 0 ? -qb : qb, f)));
+    }
+    float Hh = _Gz[0].w;
+    if (length(p - _Gz[5].xyz) > 0.75 * Hh) return I;     // loin du haut du corps (jambes, sol, décor) : rien ne bouge
+    float tau = _Gz[0].y, reach = _Gz[0].z;
+    float dS = GzMin3(p, 0, 1, 0, 12, 0, 13);
+    float dC = min(GzMin3(p, 1, 2, 6, 7, 6, 8), GzMin3(p, 8, 10, 7, 9, 9, 11));
+    float dN = GzSeg(p, 2, 3);
+    // limite du bloc de la tete (07/12/2026) : propre a chaque personne, passage progressif de 55 % a 85 % de la
+    // distance oreilles -> epaules : visage et machoire (haut de barbe) avec la tete, gorge (bas de barbe) avec le cou
+    float3 ear = _Gz[10].xyz, en = ear - _Gz[9].xyz;
+    float dn = max(length(en), 0.02 * Hh);
+    float3 gu = en / dn;
+    float hc = dot(p - (ear - gu * (0.7 * dn)), gu);
+    float tete = length(p - ear) < max(0.15 * Hh, 1.05 * dn) ? smoothstep(-0.15 * dn, 0.15 * dn, hc) : 0;
+    // cotes, sous le menton seulement : barbe, jamais les epaules ni le col ; au-dessus, tout le visage tourne
+    tete *= lerp(1 - smoothstep(0.6 * dn, 0.8 * dn, length(cross(p - ear, gu))), 1, smoothstep(-0.1 * dn, 0.1 * dn, hc));
+    float dU = min(dC, dN), dmin = min(dS, dU);
+    if (dmin > reach && tete == 0) return I;
+    float wx = smoothstep(-tau, tau, dS - dU);
+    float wy = min(wx, smoothstep(-tau, tau, min(dS, dC) - dN));
+    wy *= smoothstep(0.1 * dn, 0.3 * dn, dot(p - _Gz[9].xyz, gu));   // base du cou tenue par le buste (10-30 % au-dessus de la ligne des epaules)
+    float loin = smoothstep(reach, 0.6 * reach, dmin);
+    float3 wg = max(float3(wx * loin, wy * loin, 0), float3(tete, tete, tete));
+    if (wg.x < 1e-3) return I;
+    float4 qc = GzPart(_Gz[1], wg.x), qn = GzPart(_Gz[2], wg.y), qh = GzPart(_Gz[3], wg.z);
+    p = _Gz[6].xyz + GzRot(qh, p - _Gz[6].xyz);
+    p = _Gz[5].xyz + GzRot(qn, p - _Gz[5].xyz);
+    p = _Gz[4].xyz + GzRot(qc, p - _Gz[4].xyz);
+    return mul(GzMat(qc), mul(GzMat(qn), GzMat(qh)));
+}
+// covariance rangée comme CalcCovariance3D (00 01 02 | 11 12 22), tournée : R Σ Rᵀ
+void GzCov(float3x3 R, inout float3 c0, inout float3 c1)
+{
+    float3x3 S = float3x3(c0.x, c0.y, c0.z, c0.y, c1.x, c1.y, c0.z, c1.y, c1.z);
+    S = mul(R, mul(S, transpose(R)));
+    c0 = float3(S._m00, S._m01, S._m02); c1 = float3(S._m11, S._m12, S._m22);
+}
+uint _SplatLit, _SplatRecv;
+
 float3 Colorimetrie(float3 c)
 {
     c = (c * _CCGain - 0.5) * _CCParam.x + 0.5 + _CCParam.y;
@@ -345,6 +452,7 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
         return;
 
     SplatData splat = LoadSplatData(idx);
+    float3 fxRest = splat.pos;                                   // position de repos (hasard des effets)
     SplatViewData view = (SplatViewData)0;
     float3 delta_mean; float marginal_t; float3 cov3d0_4d; float3 cov3d1_4d;
     float3 scale_lin;   // echelle lineaire (filtre de taille)
@@ -441,10 +549,38 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
     }
     }
     splat.pos += delta_mean;
+    uint gzRv = _GzRigOn != 0 ? ((_GzRig.Load((idx >> 1) * 4) >> ((idx & 1) * 16)) & 0xFFFF) : 0;
+    float3x3 gzR = GazeApply(splat.pos, gzRv);                 // regard caméra : tête, cou, buste tournés (identité sinon)
+    if (_Gz[0].x != 0) GzCov(gzR, cov3d0_4d, cov3d1_4d);
     // Espace OBJET (local), avant mul(_MatrixObjectToWorld). CSCalcDistances applique
     // ensuite mul(_MatrixMV) avec _MatrixMV = worldToCam * objToWorld : même convention que LoadSplatPos.
     _SplatPosDisplaced[idx] = splat.pos;
     splat.opacity *= (half)marginal_t;
+    // effets des montages : déplacement, opacité, taille (couleur plus bas) ; rien sans effet
+    FxOut fxo = FxVide();
+    float fxRimF = 0;
+    if (_FxN > 0)
+    {
+        float3 camObj = mul(_MatrixWorldToObject, float4(_VecWorldSpaceCameraPos.xyz, 1)).xyz;
+        float fxA = AppliquerEffets(fxRest, splat.pos, (float)splat.opacity, fxo, camObj);
+        if (fxo.rim.w > 0)
+        {
+            // éclat des bords : l'axe le plus fin d'une gaussienne plate ≈ la normale de la surface
+            float3 sc = abs((float3)splat.scale) * fxo.size;
+            float3x3 rs = CalcMatrixFromRotationScale(splat.rot, float3(1, 1, 1));
+            float3 nr = sc.x <= sc.y && sc.x <= sc.z ? float3(rs[0][0], rs[1][0], rs[2][0]) : sc.y <= sc.z ? float3(rs[0][1], rs[1][1], rs[2][1]) : float3(rs[0][2], rs[1][2], rs[2][2]);
+            float smin = min(sc.x, min(sc.y, sc.z)), smid = sc.x + sc.y + sc.z - smin - max(sc.x, max(sc.y, sc.z));
+            float flatness = 1.0 - smin / max(smid, 1e-12);
+            fxRimF = pow(1.0 - abs(dot(normalize(nr), normalize(splat.pos - camObj))), fxo.rim.w) * flatness;
+            fxo.size *= 1.0 + fxo.rimK.y * fxRimF;
+            fxA *= 1.0 - fxo.rimK.z * fxRimF;
+        }
+        splat.opacity = (half)saturate(fxA);
+        float k2 = fxo.size * fxo.size;
+        cov3d0_4d *= k2; cov3d1_4d *= k2;
+        if (fxo.pt > 0) { float q = fxo.pt * fxo.pt; cov3d0_4d = float3(q, 0, 0); cov3d1_4d = float3(q, 0, q); }
+        _SplatPosDisplaced[idx] = splat.pos;
+    }
     
     float3 centerWorldPos = mul(_MatrixObjectToWorld, float4(splat.pos,1)).xyz;
     float4 centerClipPos = mul(_UseEyeMatrices > 0.5 ? _MatrixVPEye : UNITY_MATRIX_VP, float4(centerWorldPos, 1));
@@ -467,6 +603,8 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
     // Filtre opacite : couper les Gaussiennes flottantes (faible opacite de base).
     // TEST seuil en dur, a exposer si concluant.
     if (_MinSplatOpacity > 0 && splat.opacity < _MinSplatOpacity)
+        centerClipPos.w = 0;
+    if (_FxN > 0 && splat.opacity < 1.0 / 255.0)
         centerClipPos.w = 0;
     half opacityScale = _SplatOpacityScale;
     float splatScale = _SplatScale;
@@ -503,6 +641,19 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
             centerClipPos.w = 0;
     }
 
+    if (_SplatOmbreOn != 0)
+    {
+        bool coupee = centerClipPos.w == 0;     // coupée par un filtre (taille, temps, opacité, découpe, HSV, jonction)
+        float aO = _JunctionSplit > 0 ? (1.0 - pow(saturate(1.0 - (float)splat.opacity), junctionW)) * opacityScale : (float)splat.opacity * opacityScale;
+        float3 so = abs((float3)splat.scale);
+        float smax = max(so.x, max(so.y, so.z)), smin = min(so.x, min(so.y, so.z)), smid = so.x + so.y + so.z - smax - smin;
+        float echelle = length(float3(_MatrixObjectToWorld[0][0], _MatrixObjectToWorld[1][0], _MatrixObjectToWorld[2][0]));
+        float sig = sqrt(smax * smid) * splatScale * echelle;
+        bool rien = coupee || aO < 1.0 / 255.0;
+        _SplatOmbre[idx * 2] = rien ? float4(0, 0, 0, 0) : float4(centerWorldPos, sig);
+        _SplatOmbre[idx * 2 + 1] = float4(rien ? 0 : saturate(aO), 0, 0, 0);
+    }
+
     view.pos = centerClipPos;
     bool behindCam = centerClipPos.w <= 0;
     if (!behindCam)
@@ -521,12 +672,33 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
 
         float3 worldViewDir = _VecWorldSpaceCameraPos.xyz - centerWorldPos;
         float3 objViewDir = mul((float3x3)_MatrixWorldToObject, worldViewDir);
-        objViewDir = normalize(objViewDir);
+        objViewDir = normalize(mul(transpose(gzR), objViewDir));   // reflets fixes sur la gaussienne tournée
 
         half4 col;
         col.rgb = ShadeSH(splat.sh, objViewDir, _SHOrder, _SHOnly != 0);
         if (_CCOn != 0)
             col.rgb = (half3)Colorimetrie((float3)col.rgb);
+        if (_GLightOn != 0 && _SplatLit != 0)
+        {
+            // normale : axe le plus fin de la gaussienne, tournee vers la camera ; ronde : moyenne d'une sphere
+            float3 sc = abs((float3)splat.scale);
+            float3x3 rs = mul(gzR, CalcMatrixFromRotationScale(splat.rot, float3(1, 1, 1)));
+            float3 nm = sc.x <= sc.y && sc.x <= sc.z ? float3(rs[0][0], rs[1][0], rs[2][0]) : sc.y <= sc.z ? float3(rs[0][1], rs[1][1], rs[2][1]) : float3(rs[0][2], rs[1][2], rs[2][2]);
+            float3 nw = normalize(mul(transpose((float3x3)_MatrixWorldToObject), nm));
+            if (dot(nw, worldViewDir) < 0) nw = -nw;
+            float smin = min(sc.x, min(sc.y, sc.z)), smax = max(sc.x, max(sc.y, sc.z)), smid = sc.x + sc.y + sc.z - smin - smax;
+            float flt = saturate(1.0 - smin / max(smid, 1e-12));
+            float wsize = smax * length(float3(_MatrixObjectToWorld[0][0], _MatrixObjectToWorld[1][0], _MatrixObjectToWorld[2][0]));
+            float3 lin = pow(saturate((float3)col.rgb), 2.2);
+            col.rgb = (half3)pow(Epaule(lin * LumiereSplat(centerWorldPos, nw, flt, normalize(worldViewDir), _SplatRecv != 0, wsize)), 1.0 / 2.2);
+            // diagnostic des ombres (Shader.SetGlobalInt("_GOmbreDebug", k + 1)) : part de lumière reçue de la lumière k
+            if (_GOmbreDebug > 0 && _GOmbreDebug <= _GLightN)
+            {
+                uint kd = _GOmbreDebug - 1; float3 ld; G4DLumiere(kd, centerWorldPos, ld);
+                col.rgb = (half3)G4DOmbre(kd, centerWorldPos + ld * (2.0 * wsize + 0.01 * _GShadowAtlas.w));
+            }
+        }
+        if (_FxN > 0) col.rgb = (half3)CouleurEffets((float3)col.rgb, fxo, fxRimF);
         if (_JunctionSplit > 0)
             col.a = min((half)(1.0 - pow(saturate(1.0 - (float)splat.opacity), junctionW)) * opacityScale, 65000);
         else

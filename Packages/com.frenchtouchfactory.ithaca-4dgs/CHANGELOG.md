@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+### Import of ITHACA « Mes Montages » scenes (URP)
+- Menu **ITHACA ▸ Importer un montage…** (import a montage): paste the share link or code of a montage, or pick a
+  `montage.ithaca-unity.zip` archive exported from the website (« Export to Unity »). Every file (4D / 3D renders,
+  skeletons, gaze rigs, GLB models, sounds) is copied into `Assets/ITHACA/Montages/<name>/` and an editable URP scene is
+  built: one GameObject per montage item, real Unity `Light`s (sun, point, spot, ambient), GLB models with Cast / Receive
+  Shadows from the montage, camera on the start view. Archive format: `docs/format_archive_unity.md`.
+- `MontageTimeline` + window **ITHACA ▸ Montage**: time slider, play / pause and frame steps in Edit mode and in Play
+  mode (segments, source time, fades, light intensities, sounds).
+- Edit-mode preview of 4D / 3D renders at the current time (only the sequences near the current time are loaded).
+
+### Relighting, shadows, gaze and effects
+- `Gaussian4DLighting` / `Gaussian4DUnityLights`: splats lit by the scene's Unity lights (up to 8, 4 with shadows),
+  same formula as the ITHACA web viewer; changing a Light relights the captured people live.
+- `Gaussian4DOmbreUrp`: splats cast shadows into the URP shadow maps (meshes and ground receive them with standard
+  URP Lit materials) and receive URP shadows from meshes and other splats.
+- `Gaussian4DGaze`: gaze at camera with the automatic rig of the ITHACA « Skeleton » task (torso from 45°).
+- Effects of the website montages on the splats (dissolve, teleport, evaporation, flames, halo, hologram, sparks,
+  glitch, neon, projected hologram), driven by the montage time, in Edit and Play mode.
+- New dependency: glTFast 6.19 (GLB models of montages). The montage features need URP 17.
+
+
 ### Color correction and HSV filter (2026-11-28, same computation as the ITHACA web viewer)
 - New separate script `Gaussian4DColorFilters`: color correction (exposure, brightness, contrast, saturation,
   temperature, tint, gamma) and HSV filter (removes the splats whose base color, after the color correction, is

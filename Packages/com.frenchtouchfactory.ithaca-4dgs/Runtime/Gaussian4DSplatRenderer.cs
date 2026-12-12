@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -166,10 +166,11 @@ namespace GaussianSplatting4D.Runtime
         }
 
         // Calcul de vue avec les matrices de l'oeil puis dessin, dans la cible en place (la tranche de cet oeil)
-        public void DrawSplatsForEye(Camera cam, CommandBuffer cmb, int start, int end, EyeView eye)
+        public void DrawSplatsForEye(Camera cam, CommandBuffer cmb, int start, int end, EyeView eye, System.Func<Gaussian4DSplatRenderer, bool> filter = null)
         {
             for (int i = start; i < end; ++i)
-                RenderSplatObject(i, cam, cmb, false, true, eye);
+                if (filter == null || filter(m_ActiveSplats[i].Item1))
+                    RenderSplatObject(i, cam, cmb, false, true, eye);
         }
 
         Material RenderSplatObject(int i, Camera cam, CommandBuffer cmb, bool sort, bool draw, EyeView? eye)
@@ -191,7 +192,19 @@ namespace GaussianSplatting4D.Runtime
                 if (sort && !Gaussian4DSplatRenderer.coverageOnlyCameras.Contains(cam))
                 {
                     if (gs.m_FrameCounter % gs.m_SortNthFrame == 0)
+                    {
+                        // objet qui n'etait pas dessine a l'image precedente (sequence qui prend la releve, reprise) :
+                        // positions a l'instant courant AVANT le tri ; sinon le tri utilise des positions perimees (jamais
+                        // calculees ou d'un autre instant) et l'ordre de dessin est faux une image : clignotement a
+                        // chaque changement de sequence (03/12/2026)
+                        if (gs.m_Is4D > 0.5f && gs.m_DerniereImageTriee < Time.frameCount - 1)
+                        {
+                            gs.CalcViewData(cmb, cam, eye);
+                            ++Gaussian4DSplatRenderer.vuesAvantTri;
+                        }
+                        gs.m_DerniereImageTriee = Time.frameCount;
                         gs.SortPoints(cmb, cam, matrix);
+                    }
                     ++gs.m_FrameCounter;
                 }
                 if (!draw)
@@ -206,6 +219,9 @@ namespace GaussianSplatting4D.Runtime
                     Gaussian4DSplatRenderer.RenderMode.DebugChunkBounds => gs.m_MatDebugBoxes,
                     _ => gs.m_MatSplats
                 };
+                // carte d'ombre (05/12/2026) : shader « Render Splats Shadow » (materiau fourni par l'hote)
+                if (Gaussian4DLighting.sansEclairage && Gaussian4DSplatRenderer.shadowMaterial != null)
+                    displayMat = Gaussian4DSplatRenderer.shadowMaterial;
                 if (displayMat == null)
                     return matComposite;
 
@@ -305,6 +321,9 @@ namespace GaussianSplatting4D.Runtime
         // donnees sur le GPU mais rien de dessine (ni tri, ni calcul de vue) : sequence suivante preparee d'avance par
         // Gaussian4DSequencePlayer, montree a sa premiere image
         [System.NonSerialized] public bool suspended;
+        // derniere image ou cet objet a ete trie ; positions calculees avant le tri si ce n'etait pas l'image precedente
+        [System.NonSerialized] internal int m_DerniereImageTriee = -10;
+        public static int vuesAvantTri;
         // fondu enchaine (Gaussian4DSequencePlayer, 24/11/2026) : gaussiennes [0, junctionSplit) du cote 1, les suivantes
         // du cote 2 ; opacite de chaque cote ponderee a densite constante, a' = 1 - (1 - a)^w (junctionWeights.x, .y) ;
         // 0 : aucune ponderation (rendu inchange) ; int.MaxValue : tout le modele avec junctionWeights.x
@@ -320,8 +339,19 @@ namespace GaussianSplatting4D.Runtime
             public RenderTexture target;            // couleur (alpha = couverture) et profondeur ; ARGBHalf conseille
             public Matrix4x4 view, projection;      // matrices de la vue (projection non convertie pour le GPU)
             public System.Action<CommandBuffer> after;   // traitement de l'image juste apres (flou...)
+            public System.Func<Gaussian4DSplatRenderer, bool> filter;   // rendus dessines (null : tous) ; 05/12/2026
+            public System.Action<CommandBuffer> extra;   // dessins ajoutes apres les gaussiennes, avant after (maillages...)
+            // cartes d'ombre (05/12/2026, Gaussian4DLighting) : seconde cible gardee (sinon temporaire), rectangle en pixels
+            // (Unity : origine en bas a gauche ; vide = toute l'image), effacement, passe d'ombre (gaussiennes tramees)
+            public RenderTexture depthTarget;
+            public Rect viewport;
+            public bool clear = true;
+            public bool shadowPass;
         }
         public static readonly System.Collections.Generic.List<OffscreenView> offscreenViews = new();
+        // materiau des cartes d'ombre (shader « Gaussian Splatting/Render Splats Shadow »), fourni par l'hote ; sans lui,
+        // les vues en passe d'ombre dessinent les gaussiennes comme d'habitude
+        public static Material shadowMaterial;
 
         // Casque (deux yeux en une passe) : taille de l'image des gaussiennes par rapport a celle de l'oeil (1 = meme
         // taille). En dessous, les gaussiennes sont dessinees dans une image plus petite puis agrandies avec lissage a la
@@ -341,6 +371,10 @@ namespace GaussianSplatting4D.Runtime
             DebugBoxes,
             DebugChunkBounds,
         }
+        // eclairage (05/12/2026, Gaussian4DLighting) : couleur captee x lumieres de la scene ; non eclaire par defaut
+        [System.NonSerialized] public bool m_Lit;
+        // ombres recues (05/12/2026, atlas de Gaussian4DLighting) ; seulement si eclaire
+        [System.NonSerialized] public bool m_ReceiveShadows;
         public GaussianSplatAsset m_Asset;
 
         [Tooltip("Rendering order compared to other splats. Within same order splats are sorted by distance. Higher order splats render 'on top of' lower order splats.")]
@@ -395,6 +429,20 @@ namespace GaussianSplatting4D.Runtime
         public Shader m_ShaderDebugBoxes;
         [Tooltip("Gaussian splatting compute shader")]
         public ComputeShader m_CSSplatUtilities;
+        [Tooltip("Ombre des gaussiennes dans les cartes d'ombre d'URP (Hidden/ITHACA/GaussiennesOmbreURP)")]
+        public Shader m_ShaderOmbreUrp;
+        // projette son ombre dans les cartes d'ombre d'URP (12/12/2026, export Unity étape 3 ; réglé à chaque image par
+        // l'hôte, ex. MontageSegment « op ») : centre, taille et opacité de chaque gaussienne écrits par le calcul de vue
+        [System.NonSerialized] public bool m_CastUrpShadows;
+        // effets visuels des montages (12/12/2026, étape 5 ; GaussianEffets.hlsl) : 4 effets × 4 float4 en repère objet,
+        // réglés à chaque image par l'hôte (MontageSegment, MontageEffets.Valeurs) ; m_EffetsN = 0 : aucun
+        [System.NonSerialized] public readonly Vector4[] m_Effets = new Vector4[16];
+        [System.NonSerialized] public int m_EffetsN;
+        static readonly int s_FxId = Shader.PropertyToID("_Fx"), s_FxNId = Shader.PropertyToID("_FxN");
+        GraphicsBuffer m_GpuOmbre;
+        static GraphicsBuffer s_OmbreVide;
+        Gaussian4DOmbreUrp m_OmbreUrp;
+        static readonly int s_OmbreId = Shader.PropertyToID("_SplatOmbre"), s_OmbreOnId = Shader.PropertyToID("_SplatOmbreOn");
 
         int m_SplatCount; // initially same as asset splat count, but editing can change this
         GraphicsBuffer m_GpuSortDistances;
@@ -680,6 +728,7 @@ namespace GaussianSplatting4D.Runtime
             m_ShaderDebugPoints = FindAssetByName<Shader>("GaussianDebugRenderPoints");
             m_ShaderDebugBoxes = FindAssetByName<Shader>("GaussianDebugRenderBoxes");
             m_CSSplatUtilities = FindAssetByName<ComputeShader>("Splat4DUtilities");
+            m_ShaderOmbreUrp = FindAssetByName<Shader>("GaussiennesOmbreURP");
 #endif
         }
 
@@ -731,6 +780,15 @@ namespace GaussianSplatting4D.Runtime
             }
             return m_GpuTemporalDummy;
         }
+
+        /// <summary>Regard caméra (06/12/2026) : valeurs de Gaussian4DGaze.Step pour l'image en cours ; null = coupé.</summary>
+        [System.NonSerialized] public Vector4[] gaze;
+        static readonly int s_GzId = Shader.PropertyToID("_Gz");
+        // poids du rig automatique (07/12/2026, Gaussian4DSequencePlayer) : 16 bits par gaussienne, ordre de l'asset ; null :
+        // rig estime dans le shader
+        [System.NonSerialized] public GraphicsBuffer gazeRig;
+        static GraphicsBuffer s_RigVide;
+        static readonly int s_GzRigId = Shader.PropertyToID("_GzRig"), s_GzRigOnId = Shader.PropertyToID("_GzRigOn");
 
         void SetAssetDataOnCS(CommandBuffer cmb, KernelIndices kernel)
         {
@@ -799,6 +857,9 @@ namespace GaussianSplatting4D.Runtime
             DisposeBuffer(ref m_GpuSortDistances);
             DisposeBuffer(ref m_GpuSortKeys);
             DisposeBuffer(ref m_GpuPosDisplaced);
+            m_OmbrePrete = false;
+            m_OmbreUrp?.Maj(false, null, null, 0, default, 0);
+            m_GpuOmbre?.Dispose(); m_GpuOmbre = null;
 
             DisposeBuffer(ref m_GpuEditSelectedMouseDown);
             DisposeBuffer(ref m_GpuEditPosMouseDown);
@@ -824,6 +885,7 @@ namespace GaussianSplatting4D.Runtime
 
         public void OnDisable()
         {
+            m_OmbreUrp?.Liberer();
             DisposeResourcesForAsset();
             Gaussian4DSplatRenderSystem.instance.UnregisterSplat(this);
             m_Registered = false;
@@ -882,6 +944,22 @@ namespace GaussianSplatting4D.Runtime
             cmb.SetComputeIntParam(m_CSSplatUtilities, Props.SHOrder, m_SHOrder);
             cmb.SetComputeIntParam(m_CSSplatUtilities, Props.SHOnly, m_SHOnly ? 1 : 0);
             Gaussian4DColorFilters.Pousser(FiltresCouleur(), cmb, m_CSSplatUtilities, matO2W);
+            Gaussian4DLighting.Pousser(cmb, m_CSSplatUtilities, (int)KernelIndices.CalcViewData, m_Lit, m_ReceiveShadows);
+            // regard caméra (06/12/2026, Gaussian4DGaze) : valeurs de l'image en cours, sinon rig coupé
+            cmb.SetComputeVectorArrayParam(m_CSSplatUtilities, s_GzId, gaze ?? Gaussian4DGaze.Off);
+            bool rig = gazeRig != null && gazeRig.IsValid();
+            if (!rig && s_RigVide == null) s_RigVide = new GraphicsBuffer(GraphicsBuffer.Target.Raw, 1, 4) { name = "GzRigVide" };
+            cmb.SetComputeBufferParam(m_CSSplatUtilities, (int)KernelIndices.CalcViewData, s_GzRigId, rig ? gazeRig : s_RigVide);
+            cmb.SetComputeIntParam(m_CSSplatUtilities, s_GzRigOnId, rig ? 1 : 0);
+            // effets des montages (état partagé du compute : toujours poussé)
+            cmb.SetComputeIntParam(m_CSSplatUtilities, s_FxNId, m_EffetsN);
+            if (m_EffetsN > 0) cmb.SetComputeVectorArrayParam(m_CSSplatUtilities, s_FxId, m_Effets);
+            // ombre URP : centre, taille, opacité de chaque gaussienne
+            bool ombre = m_CastUrpShadows && m_SplatCount > 0;
+            if (ombre) EnsureOmbre();
+            s_OmbreVide ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 2, 16) { name = "GaussianSplatOmbreVide" };
+            cmb.SetComputeBufferParam(m_CSSplatUtilities, (int)KernelIndices.CalcViewData, s_OmbreId, ombre ? m_GpuOmbre : s_OmbreVide);
+            cmb.SetComputeIntParam(m_CSSplatUtilities, s_OmbreOnId, ombre ? 1 : 0);
 
             // re-pousser SplatCount + Is4D + temps JUSTE avant le dispatch (etat global du CS partage,
             // peut avoir ete change par le sort/un autre objet entre SetAssetDataOnCS et ici)
@@ -962,6 +1040,40 @@ namespace GaussianSplatting4D.Runtime
             EnsureSorterAndRegister();
             m_Sorter.Dispatch(cmd, m_SorterArgs);
             cmd.EndSample(s_ProfSort);
+        }
+
+        bool m_OmbrePrete;
+
+        // buffer de l'ombre URP (mis à zéro à la création : rien n'ombre avant le premier calcul de vue)
+        void EnsureOmbre()
+        {
+            if (m_GpuOmbre != null && m_GpuOmbre.count == m_SplatCount * 2) return;
+            m_GpuOmbre?.Dispose();
+            m_GpuOmbre = new GraphicsBuffer(GraphicsBuffer.Target.Structured, m_SplatCount * 2, 16) { name = "GaussianSplatOmbreUrp" };
+            m_GpuOmbre.SetData(new Vector4[m_SplatCount * 2]);
+            m_OmbrePrete = true;
+        }
+        /// <summary>Diagnostic : état de l'ombre URP (demandée, données calculées, buffer).</summary>
+        public string etatOmbreUrp => $"demandée {m_CastUrpShadows}, calculée {m_OmbrePrete}, buffer {(m_GpuOmbre != null)}, suspendu {suspended}, opacité {m_OpacityScale:0.##}, mises à jour {m_MajOmbre}, objet {(m_OmbreUrp != null ? m_OmbreUrp.Etat : "aucun")}";
+        int m_MajOmbre;
+
+        // ombre URP : objet « ombres seules » à jour (boîte du modèle, buffer), caché sinon
+        void LateUpdate()
+        {
+            m_MajOmbre++;
+            bool actif = m_CastUrpShadows && m_OmbrePrete && !suspended && m_OpacityScale > 0 && m_GpuOmbre != null && m_Asset != null && isActiveAndEnabled;
+            if (m_CastUrpShadows && m_SplatCount > 0 && m_Asset != null) EnsureOmbre();
+            if (!actif && m_OmbreUrp == null) return;
+            m_OmbreUrp ??= new Gaussian4DOmbreUrp();
+            Bounds b = default;
+            if (actif)
+            {
+                var m = transform.localToWorldMatrix;
+                Vector3 lo = m_Asset.boundsMin, hi = m_Asset.boundsMax;
+                b = new Bounds(m.MultiplyPoint3x4(lo), Vector3.zero);
+                for (int i = 1; i < 8; i++) b.Encapsulate(m.MultiplyPoint3x4(new Vector3((i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z)));
+            }
+            m_OmbreUrp.Maj(actif, m_ShaderOmbreUrp, m_GpuOmbre, m_SplatCount, b, gameObject.layer);
         }
 
         public void Update()

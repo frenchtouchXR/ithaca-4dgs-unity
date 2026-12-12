@@ -39,6 +39,8 @@ namespace GaussianSplatting4D.Runtime.Utils
         public float trigs_mu, trigs_log_sigma;
         public Vector3 trigs_anchor;
         public Vector3 trigs_p0t, trigs_p0r, trigs_p1t, trigs_p1r, trigs_p2t, trigs_p2r;
+        // numero de la gaussienne dans le fichier (07/12/2026, rig automatique) : suit le reordonnancement de Morton
+        public uint ithaca_index;
     }
 
     // Variante temporelle d'un fichier d'entree, d'apres ses proprietes PLY
@@ -285,7 +287,8 @@ namespace GaussianSplatting4D.Runtime.Utils
                 "time", "log_duration", "velocity_0", "velocity_1", "velocity_2", "seg_start", "seg_end",
                 "mu", "log_sigma", "anchor_0", "anchor_1", "anchor_2",
                 "p0_0", "p0_1", "p0_2", "p0_3", "p0_4", "p0_5", "p1_0", "p1_1", "p1_2", "p1_3", "p1_4", "p1_5",
-                "p2_0", "p2_1", "p2_2", "p2_3", "p2_4", "p2_5"
+                "p2_0", "p2_1", "p2_2", "p2_3", "p2_4", "p2_5",
+                "ithaca_index"
             };
             // Couleurs de degre < 3 (ex. FreeTimeGS assemble en degre 1 : f_rest_0..8) : le fichier range
             // les coefficients canal par canal (k par canal) ; on les replace aux emplacements du degre 3

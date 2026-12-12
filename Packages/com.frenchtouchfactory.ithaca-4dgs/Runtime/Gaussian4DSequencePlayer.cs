@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections;
@@ -47,6 +47,11 @@ namespace GaussianSplatting4D.Runtime
     //     (stats.prepRate, stats.playRate). Avant le depart, la premiere image est deja dessinee (state Waiting).
     //   - tri : sur le GPU a chaque image (Gaussian4DSplatRenderer) ; evite quand l'instant n'a pas change et que la
     //     camera a peu bouge (m_SkipStillSorts : pause, image tenue).
+    //
+    // Mode edition (12/12/2026, apercu des montages exportes, MontageTimeline) : le lecteur marche aussi hors Play quand
+    // on le pilote (Open, Seek…) et que la boucle du jeu tourne (EditorApplication.QueuePlayerLoopUpdate) ; tout ce qu'il
+    // cree est alors temporaire (HideAndDontSave : jamais enregistre dans la scene) et detruit tout de suite a Close.
+    [ExecuteAlways]
     public class Gaussian4DSequencePlayer : MonoBehaviour
     {
         [Serializable]
@@ -62,6 +67,8 @@ namespace GaussianSplatting4D.Runtime
             // entrainee, cœur compris ; trainImages = 0 : sans transition (coupure nette, comme avant)
             public int trainPremiere;
             public int trainImages;
+            // poids du rig automatique (07/12/2026, tache Squelette : rig/<sequence>.rig.gz), lien ou chemin ; vide : aucun
+            public string rig;
         }
 
         // cadrage du rendu, regle sur le site : x -> e R (x - pivot) + pivot + position, R = Rz Ry Rx (degres) ; pivot =
@@ -155,6 +162,8 @@ namespace GaussianSplatting4D.Runtime
         public bool feetOnFloor = true;
         [Tooltip("Sans cadrage : centre du modele (horizontalement) sur cet objet. Avec un cadrage, c'est l'origine de la scene cadree")]
         public bool centerOnOrigin = true;
+        [Tooltip("Sans cadrage : centre de la boite robuste du modele (trois axes) sur cet objet, comme le lecteur JS (montages) ; prioritaire sur feetOnFloor et centerOnOrigin")]
+        public bool centerOnPivot = false;
         [Tooltip("Agent des requetes http (celui de Unity est refuse par certains pare-feu de sites)")]
         public string userAgent = "ITHACA-4DGS-Unity/1.0";
         [Tooltip("Garder les sequences telechargees apres la lecture (sinon cache vide a la fermeture du rendu : rien ne reste sur l'appareil)")]
@@ -354,6 +363,8 @@ namespace GaussianSplatting4D.Runtime
             public long octets;                  // donnees du modele (GPU ; meme poids en memoire tant que prep est garde)
             public int count;                    // gaussiennes
             public long fichier;                 // fichier compresse (octets)
+            public uint[] rigDonnees;            // poids du rig automatique, ordre de l'asset (2 par mot)
+            public GraphicsBuffer rig;
         }
 
         class Pion
@@ -410,15 +421,16 @@ namespace GaussianSplatting4D.Runtime
             if (m_Run != null) StopCoroutine(m_Run);
             m_Run = null;
             ++m_Gen;                                  // preparations en cours ignorees a leur fin
-            foreach (var a in m_Audio) if (a) { a.Stop(); Destroy(a.clip); Destroy(a.gameObject); }
+            foreach (var a in m_Audio) if (a) { a.Stop(); Detruire(a.clip); Detruire(a.gameObject); }
             m_Audio.Clear();
             m_AudioOn = false;
             foreach (var e in m_Entrees.Values) Liberer(e);
             m_Entrees.Clear();
-            foreach (var p in m_TousPions) if (p.go) Destroy(p.go);
+            foreach (var p in m_TousPions) if (p.go) Detruire(p.go);
             m_TousPions.Clear();
             m_Pions.Clear();
-            if (m_Scene) Destroy(m_Scene.gameObject);
+            if (m_Scene) Detruire(m_Scene.gameObject);
+            if (m_FiltresAjoutes) { Detruire(m_FiltresAjoutes); m_FiltresAjoutes = null; }
             m_Boite = null;
             modelRadius = 0;
             if (!keepDownloads)
@@ -432,6 +444,22 @@ namespace GaussianSplatting4D.Runtime
         }
 
         void OnDestroy() => Close();
+
+        // mode edition : objets crees par le lecteur temporaires (ni enregistres, ni montres dans la hierarchie)
+        static bool Edition => !Application.isPlaying;
+        Gaussian4DColorFilters m_FiltresAjoutes;     // ajoutes en mode edition (retires a Close)
+        static void Detruire(UnityEngine.Object o)
+        {
+            if (!o) return;
+            if (Application.isPlaying) Destroy(o); else DestroyImmediate(o);
+        }
+        static void Temporaire(GameObject go)
+        {
+            if (!Edition || !go) return;
+            go.hideFlags = HideFlags.HideAndDontSave;
+            foreach (var c in go.GetComponents<Component>()) if (c) c.hideFlags = HideFlags.HideAndDontSave;
+            foreach (Transform t in go.transform) Temporaire(t.gameObject);
+        }
 
         float Duration => rendu.total / Mathf.Max(rendu.fps, 1);
         bool Mobile => Application.isMobilePlatform || SystemInfo.deviceType == DeviceType.Handheld;
@@ -451,6 +479,46 @@ namespace GaussianSplatting4D.Runtime
             m_Paused = false;
             if (state == State.Playing) StartAudio(m_Time);
             else Ancrer(m_Time, Reel);
+        }
+
+        // ── regard caméra (06/12/2026, Gaussian4DGaze ; même rig que le lecteur JS) ──────────────────────────────────
+        Gaussian4DGaze m_Gaze;
+        bool m_GazeOn;
+        float m_GazeK = 1, m_GazeT;
+        /// <summary>Caméra suivie par le regard (null : Camera.main, l'œil central en réalité virtuelle).</summary>
+        public Camera gazeCamera;
+        /// <summary>Le rendu a un squelette utilisable pour le regard caméra (l'acteur fixait un point).</summary>
+        public bool gazeAvailable => m_Gaze != null && m_Gaze.usable;
+
+        /// <summary>Squelette 4D du rendu (JSON ithaca-squelette, final/squelette/squelette.json) ; null ou vide : aucun.</summary>
+        public void SetSkeleton(string json)
+        {
+            m_Gaze = null;
+            if (string.IsNullOrEmpty(json)) return;
+            try { m_Gaze = new Gaussian4DGaze(json); }
+            catch (Exception e) { Debug.LogWarning("Gaussian4DSequencePlayer : squelette illisible (" + e.Message + ")"); }
+        }
+
+        /// <summary>Tête, cou et haut du buste tournés vers la caméra (intensité 0…1) ; il faut un squelette.</summary>
+        /// <param name="referenceFrame">Image de la vidéo dont l'orientation de la tête est le regard de référence (négatif :
+        /// point fixé par l'acteur, trouvé par le calcul du squelette).</param>
+        public void SetGaze(bool on, float intensity = 1, int referenceFrame = -1)
+        {
+            m_GazeOn = on; m_GazeK = Mathf.Clamp01(intensity);
+            m_Gaze?.SetReference(referenceFrame);
+        }
+
+        void GazeTick()
+        {
+            Vector4[] d = null;
+            var cam = gazeCamera ? gazeCamera : Camera.main;
+            if (m_Gaze != null && m_Cadre && cam)
+            {
+                float now = Time.unscaledTime, dt = m_GazeT > 0 ? now - m_GazeT : 0;
+                m_GazeT = now;
+                d = m_Gaze.Step(currentFrame, m_Cadre.InverseTransformPoint(cam.transform.position), m_GazeK, m_GazeOn, dt);
+            }
+            foreach (var p in m_TousPions) if (p.renderer) p.renderer.gaze = d;
         }
 
         public void Seek(float seconds)
@@ -492,8 +560,13 @@ namespace GaussianSplatting4D.Runtime
             // colorimetrie et filtre HSV du rendu (28/11/2026) : repris dans le Gaussian4DColorFilters de ce lecteur
             // (ajoute au besoin) ; cube du filtre dans le repere de la scene, comme la boite du cadrage
             var filtres = GetComponent<Gaussian4DColorFilters>();
-            if (!filtres && Gaussian4DColorFilters.Actif(rendu.colorimetrie)) filtres = gameObject.AddComponent<Gaussian4DColorFilters>();
+            if (!filtres && Gaussian4DColorFilters.Actif(rendu.colorimetrie))
+            {
+                filtres = gameObject.AddComponent<Gaussian4DColorFilters>();
+                if (Edition) { filtres.hideFlags = HideFlags.DontSave; m_FiltresAjoutes = filtres; }
+            }
             if (filtres && filtres.m_UseRenderSettings) filtres.Appliquer(rendu.colorimetrie, m_Scene);
+            Temporaire(m_Scene.gameObject);
             m_Cadree = false;
             m_Ordre = template.m_RenderOrder;
             m_Opacite = template.m_OpacityScale;
@@ -549,6 +622,7 @@ namespace GaussianSplatting4D.Runtime
                     var clip = DownloadHandlerAudioClip.GetContent(req);
                     var src = new GameObject("Son").AddComponent<AudioSource>();
                     src.transform.SetParent(transform, false);
+                    Temporaire(src.gameObject);
                     src.clip = clip;
                     src.playOnAwake = false;
                     src.spatialBlend = 0;
@@ -624,6 +698,7 @@ namespace GaussianSplatting4D.Runtime
             }
             currentFrame = frame;
             stats.clockRealtime = m_ReelImage;
+            GazeTick();                                       // regard caméra (06/12/2026)
 
             // fenetre de sequences en avance (preparations, jonctions), envois au GPU par morceaux, une activation
             Alimenter(k, frame, !dessinable);
@@ -663,6 +738,10 @@ namespace GaussianSplatting4D.Runtime
                 if (dessine) m_Affiches.Add(e.cle);
                 e.pion.go.transform.localPosition = marche;      // trajectoire : avant le cadrage, repere du modele
                 e.pion.player.previewTime = u;
+                // instant donne au rendu dans cette image (03/12/2026) : sinon il ne le recoit qu'a l'image suivante
+                // (Gaussian4DPlayer.Update passe avant ce lecteur) et la sequence qui prend la releve est dessinee a
+                // l'instant precedent, avant le debut de sa plage : image manquante a chaque changement de sequence
+                r.m_TemporalCurrentTime = u;
                 if (dessine && e == J) { r.junctionSplit = e.split; r.junctionWeights = new Vector2(1 - s, s); r.m_RenderOrder = m_Ordre; }
                 else if (dessine && repli)
                 {
@@ -957,14 +1036,17 @@ namespace GaussianSplatting4D.Runtime
                 if (!File.Exists(path))
                 {
                     e.telechargement = true;
-                    using var req = new UnityWebRequest(info.url, UnityWebRequest.kHttpVerbGET) { downloadHandler = new DownloadHandlerFile(path + ".part") { removeFileOnAbort = true } };
+                    // fichier partiel propre a ce telechargement (03/12/2026, montages : plusieurs lecteurs peuvent
+                    // demander la meme sequence en meme temps) ; deja la a l'arrivee : celui de l'autre lecteur est garde
+                    string part = path + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".part";
+                    using var req = new UnityWebRequest(info.url, UnityWebRequest.kHttpVerbGET) { downloadHandler = new DownloadHandlerFile(part) { removeFileOnAbort = true } };
                     if (!string.IsNullOrEmpty(userAgent)) req.SetRequestHeader("User-Agent", userAgent);
                     yield return req.SendWebRequest();
                     e.telechargement = false;
-                    if (e.gen != m_Gen) yield break;
-                    if (req.result != UnityWebRequest.Result.Success) { Fail($"sequence {seq + 1} : {req.error}"); yield break; }
-                    File.Move(path + ".part", path);
-                    m_Downloaded.Add(path);
+                    if (e.gen != m_Gen) { TryDelete(part); yield break; }
+                    if (req.result != UnityWebRequest.Result.Success) { TryDelete(part); Fail($"sequence {seq + 1} : {req.error}"); yield break; }
+                    if (File.Exists(path)) TryDelete(part);
+                    else { File.Move(part, path); m_Downloaded.Add(path); }
                 }
             }
             try { e.fichier = info.octets > 0 ? info.octets : new FileInfo(path.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(path).LocalPath : path).Length; }
@@ -987,6 +1069,32 @@ namespace GaussianSplatting4D.Runtime
             var prep = task.Result;
             if (!m_Cadree) { ApplyCadrage(prep.robustMin, prep.robustMax); m_Cadree = true; }
             e.prep = prep;
+            // poids du rig automatique (07/12/2026) : lus a cote, ranges dans l'ordre de l'asset ; absents ou illisibles :
+            // rig estime dans le shader
+            if (!string.IsNullOrEmpty(info.rig) && prep.order != null)
+            {
+                byte[] gz = null;
+                if (IsRemote(info.rig))
+                {
+                    using var rq = UnityWebRequest.Get(info.rig);
+                    if (!string.IsNullOrEmpty(userAgent)) rq.SetRequestHeader("User-Agent", userAgent);
+                    yield return rq.SendWebRequest();
+                    if (rq.result == UnityWebRequest.Result.Success) gz = rq.downloadHandler.data;
+                }
+                else
+                    try { gz = File.ReadAllBytes(info.rig.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(info.rig).LocalPath : info.rig); }
+                    catch (Exception x) { Debug.LogWarning($"[Gaussian4DSequencePlayer] rig de la sequence {seq + 1} illisible : {x.Message}"); }
+                if (e.gen != m_Gen || !m_Entrees.TryGetValue(seq, out var deja2) || deja2 != e) yield break;
+                if (gz != null)
+                {
+                    var order = prep.order;
+                    var tr = Task.Run(() => LireRig(gz, order));
+                    while (!tr.IsCompleted) yield return null;
+                    if (e.gen != m_Gen || !m_Entrees.TryGetValue(seq, out var deja3) || deja3 != e) yield break;
+                    e.rigDonnees = tr.IsFaulted ? null : tr.Result;
+                    if (e.rigDonnees == null) Debug.LogWarning($"[Gaussian4DSequencePlayer] rig de la sequence {seq + 1} ignore (autre version du rendu ou fichier abime)");
+                }
+            }
             Monter(e, prep);
         }
 
@@ -1098,6 +1206,12 @@ namespace GaussianSplatting4D.Runtime
             var p = PrendrePion();
             e.pion = p;
             p.renderer.m_Asset = e.asset;
+            if (e.rigDonnees != null && e.rig == null)
+            {
+                e.rig = new GraphicsBuffer(GraphicsBuffer.Target.Raw, e.rigDonnees.Length, 4) { name = "GzRig" };
+                e.rig.SetData(e.rigDonnees);
+            }
+            p.renderer.gazeRig = e.rig;
             p.renderer.suspended = true;
             p.renderer.junctionSplit = 0;
             p.renderer.junctionWeights = Vector2.one;
@@ -1127,20 +1241,46 @@ namespace GaussianSplatting4D.Runtime
             var r = go.GetComponent<Gaussian4DSplatRenderer>();
             r.m_Asset = null;
             r.m_Cutouts = m_Boite ? new[] { m_Boite } : null;
+            Temporaire(go);
             var pion = new Pion { go = go, renderer = r, player = pl };
             m_TousPions.Add(pion);
             return pion;
         }
 
+        // fichier de poids (gzip : « IRG1 », nombre de gaussiennes, uint16 par gaussienne dans l'ordre du fichier .trgz) ->
+        // uint16 dans l'ordre de l'asset, 2 par mot ; null si le nombre differe (autre version du rendu)
+        static uint[] LireRig(byte[] gz, int[] order)
+        {
+            using var ms = new MemoryStream();
+            using (var z = new System.IO.Compression.GZipStream(new MemoryStream(gz), System.IO.Compression.CompressionMode.Decompress))
+                z.CopyTo(ms);
+            var b = ms.GetBuffer();
+            long len = ms.Length;
+            if (len < 8 || b[0] != 'I' || b[1] != 'R' || b[2] != 'G' || b[3] != '1') return null;
+            int n = BitConverter.ToInt32(b, 4);
+            if (n != order.Length || len < 8 + 2L * n) return null;
+            var r = new uint[(n + 1) / 2];
+            for (int j = 0; j < n; ++j)
+            {
+                int i = order[j];
+                uint v = (uint)(b[8 + 2 * i] | (b[9 + 2 * i] << 8)) & 0x3FFF;
+                r[j >> 1] |= v << ((j & 1) * 16);
+            }
+            return r;
+        }
+
         void Liberer(Entree e)
         {
             var chrono = System.Diagnostics.Stopwatch.StartNew();
+            if (e.rig != null) { e.rig.Dispose(); e.rig = null; }
+            e.rigDonnees = null;
             if (e.pion != null)
             {
                 var p = e.pion;
                 if (p.go)
                 {
                     p.go.SetActive(false);
+                    p.renderer.gazeRig = null;
                     p.renderer.m_Asset = null;
                     p.renderer.suspended = false;
                     p.renderer.junctionSplit = 0;
@@ -1194,8 +1334,13 @@ namespace GaussianSplatting4D.Runtime
         static Vector3 V3(float[] a, Vector3 defaut) => a != null && a.Length == 3 ? new Vector3(a[0], a[1], a[2]) : defaut;
         static Vector3 Abs(Vector3 v) => new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
 
+        /// <summary>Boîte robuste (centiles 1–99 %) de la première séquence, repère des gaussiennes (effets des montages) ;
+        /// taille nulle avant la première séquence.</summary>
+        public Bounds boiteRobuste { get; private set; }
+
         void ApplyCadrage(Vector3 lo, Vector3 hi)
         {
+            boiteRobuste = new Bounds((lo + hi) * 0.5f, hi - lo);
             Vector3 pivot = (lo + hi) * 0.5f;
             var c = rendu.cadrage;
             Vector3 pos = V3(c?.position, Vector3.zero), rot = V3(c?.rotation, Vector3.zero);
@@ -1205,6 +1350,8 @@ namespace GaussianSplatting4D.Runtime
             m_Cadre.localRotation = R;
             m_Cadre.localScale = Vector3.one * e;
             m_Cadre.localPosition = pivot + pos - e * (R * pivot);
+            // sans cadrage, montages (03/12/2026, comme Ithaca4DGS.js) : modele centre sur son pivot
+            if (c == null && centerOnPivot) m_Cadre.localPosition = -pivot;
             m_Scene.localPosition = Vector3.zero;
             // boite robuste du modele une fois cadre (repere de la scene), limitee a la boite qui garde l'interieur
             Vector3 smin = Vector3.positiveInfinity, smax = Vector3.negativeInfinity;
@@ -1223,7 +1370,7 @@ namespace GaussianSplatting4D.Runtime
             // rendu cadre sur la plateforme : le sol est le plan y = 0 de la scene cadree (le proprietaire y pose les pieds)
             // et l'origine de la scene est le point de pose, comme dans la visionneuse et l'AR du site ; les pieds et le
             // centre ne sont estimes depuis la boite robuste que pour un rendu sans cadrage
-            if (c != null) return;
+            if (c != null || centerOnPivot) return;
             if (!feetOnFloor && !centerOnOrigin) return;
             // dans le repere du parent de ce lecteur (sans son echelle) : bas de cette boite a la hauteur du lecteur, son
             // centre a l'aplomb du lecteur ; la scene est decalee d'autant

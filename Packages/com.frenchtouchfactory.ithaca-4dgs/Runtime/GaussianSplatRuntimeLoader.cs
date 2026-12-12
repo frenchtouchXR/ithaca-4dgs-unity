@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
@@ -31,6 +31,7 @@ namespace GaussianSplatting4D.Runtime
             public GaussianSplatAsset.TemporalFormat temporalFormat;
             public int temporalFrames, temporalFirstFrame, temporalSegments;
             public bool isTemporal;
+            public int[] order;                    // numero dans le fichier de chaque gaussienne de l'asset (rig automatique)
             public Hash128 dataHash;
             public byte[] chunk, pos, other, color, sh, temporal;
             // plage de lecture (fenetre des sequences, FreeTimeGS et HD 4DGS ; -1 : aucune), ComputePlayWindow
@@ -68,12 +69,30 @@ namespace GaussianSplatting4D.Runtime
         {
             if (!Application.isEditor)
                 FtgszFileReader.runtimeCacheDir ??= Path.Combine(Application.temporaryCachePath, "Ftgsz");
+            System.Threading.Interlocked.Increment(ref s_EnCours);
             return Task.Run(() =>
             {
-                var p = Prepare(filePath, quality, true, maxSHDegree);
-                after?.Invoke(p);
-                return p;
+                try
+                {
+                    var p = Prepare(filePath, quality, true, maxSHDegree);
+                    after?.Invoke(p);
+                    return p;
+                }
+                finally { System.Threading.Interlocked.Decrement(ref s_EnCours); }
             });
+        }
+
+        static int s_EnCours;
+        /// <summary>Préparations en cours sur les fils d'arrière-plan.</summary>
+        public static int preparationsEnCours => System.Threading.Volatile.Read(ref s_EnCours);
+
+        /// <summary>Attend la fin des préparations en cours (au plus ms millisecondes) ; à appeler avant un rechargement des
+        /// scripts dans l'éditeur (une préparation interrompue laisse sa mémoire native allouée). Vrai si toutes sont finies.</summary>
+        public static bool AttendrePreparations(int ms)
+        {
+            var chrono = System.Diagnostics.Stopwatch.StartNew();
+            while (preparationsEnCours > 0 && chrono.ElapsedMilliseconds < ms) System.Threading.Thread.Sleep(5);
+            return preparationsEnCours == 0;
         }
 
         // onCurrentThread : sans le systeme de jobs (obligatoire hors du fil principal)
@@ -121,7 +140,10 @@ namespace GaussianSplatting4D.Runtime
                 RobustBounds(splats, out r.robustMin, out r.robustMax);
                 GaussianSplatAssetBuilder.CalcBounds(splats, out float3 bMin, out float3 bMax);
                 r.boundsMin = bMin; r.boundsMax = bMax;
+                for (int i = 0; i < splats.Length; ++i) { var x = splats[i]; x.ithaca_index = (uint)i; splats[i] = x; }
                 GaussianSplatAssetBuilder.ReorderMorton(splats, bMin, bMax);
+                r.order = new int[splats.Length];
+                for (int i = 0; i < splats.Length; ++i) r.order[i] = (int)splats[i].ithaca_index;
 
                 var hash = new Hash128((uint)splats.Length, (uint)GaussianSplatAsset.kCurrentVersion, 0, 0);
                 // donnees temporelles avant les morceaux (qui reecrivent les echelles en place), comme le createur
@@ -138,7 +160,9 @@ namespace GaussianSplatting4D.Runtime
                     r.temporalFormat = GaussianSplatAsset.TemporalFormat.FreeTimeGS;
                     r.temporalFrames = ftgs.nFrames; r.temporalFirstFrame = ftgs.firstFrame; r.temporalSegments = ftgs.segments;
                 }
-                else      // 4C4D, et 3DGS statique comme dans le createur (buffer temporel inutilise)
+                // scene 3DGS fixe (03/12/2026) : aucun tampon temporel, rendu 3D statique (m_Is4D = 0, Gaussian4DPlayer) ;
+                // avec le tampon 4C4D par defaut du createur, le calcul 4D rendait les gaussiennes invisibles
+                else if (kind == TemporalKind.FourC4D)
                     r.temporal = Emit(s => GaussianSplatAssetBuilder.CreateTemporalData(splats, s, ref hash), (long)splats.Length * GaussianSplatAsset.kTemporalStride4C4D);
                 if (GaussianSplatAssetBuilder.UsesChunks(r.formatPos, r.formatScale, r.formatColor, r.formatSH))
                     r.chunk = Emit(s => GaussianSplatAssetBuilder.CreateChunkData(splats, s, ref hash), GaussianSplatAsset.CalcChunkDataSize(splats.Length));
@@ -190,6 +214,7 @@ namespace GaussianSplatting4D.Runtime
         {
             var asset = ScriptableObject.CreateInstance<GaussianSplatAsset>();
             asset.name = p.name;
+            if (!Application.isPlaying) asset.hideFlags = HideFlags.DontSave;   // mode edition : jamais dechargé ni enregistre
             asset.Initialize(p.splatCount, p.formatPos, p.formatScale, p.formatColor, p.formatSH, p.boundsMin, p.boundsMax, null);
             if (p.temporalFormat == GaussianSplatAsset.TemporalFormat.FreeTimeGS || p.temporalFormat == GaussianSplatAsset.TemporalFormat.Trigs)
                 asset.SetTemporalInfo(p.temporalFormat, p.temporalFrames, p.temporalFirstFrame, p.temporalSegments);
@@ -206,6 +231,7 @@ namespace GaussianSplatting4D.Runtime
         {
             var asset = ScriptableObject.CreateInstance<GaussianSplatAsset>();
             asset.name = p.name;
+            if (!Application.isPlaying) asset.hideFlags = HideFlags.DontSave;   // mode edition : jamais dechargé ni enregistre
             asset.Initialize(p.splatCount, p.formatPos, p.formatScale, p.formatColor, p.formatSH, p.boundsMin, p.boundsMax, null);
             if (p.temporalFormat == GaussianSplatAsset.TemporalFormat.FreeTimeGS || p.temporalFormat == GaussianSplatAsset.TemporalFormat.Trigs)
                 asset.SetTemporalInfo(p.temporalFormat, p.temporalFrames, p.temporalFirstFrame, p.temporalSegments);
@@ -222,8 +248,15 @@ namespace GaussianSplatting4D.Runtime
             asset.gpuData?.Dispose();
             asset.gpuData = null;
             foreach (var t in new[] { asset.chunkData, asset.posData, asset.otherData, asset.colorData, asset.shData, asset.temporalData })
-                if (t != null) UnityEngine.Object.Destroy(t);
-            UnityEngine.Object.Destroy(asset);
+                if (t != null) Detruire(t);
+            Detruire(asset);
+        }
+
+        // mode edition (apercu des montages) : destruction immediate
+        static void Detruire(UnityEngine.Object o)
+        {
+            if (Application.isPlaying) UnityEngine.Object.Destroy(o);
+            else UnityEngine.Object.DestroyImmediate(o);
         }
     }
 }
