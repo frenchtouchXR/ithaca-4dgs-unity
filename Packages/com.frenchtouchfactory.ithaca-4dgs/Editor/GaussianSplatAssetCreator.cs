@@ -40,6 +40,9 @@ namespace GaussianSplatting4D.Editor
 
         [SerializeField] string m_InputFile;
         [SerializeField] bool m_ImportCameras = true;
+        // liste de suppressions de gaussiennes de la plateforme ITHACA (13/12/2026, Runtime/Utils/GaussianRemovals.cs) :
+        // fichier JSON (suppressions.json d'un partage ou d'un montage importe) ou .4dgs dont l'index porte la liste
+        [SerializeField] string m_RemovalsFile;
 
         [SerializeField] string m_OutputFolder = "Assets/GaussianAssets";
         [SerializeField] DataQuality m_Quality = DataQuality.Medium;
@@ -50,6 +53,7 @@ namespace GaussianSplatting4D.Editor
 
         string m_ErrorMessage;
         string m_PrevFilePath;
+        string m_PrevRemovalsKey, m_RemovalsInfo;
         int m_PrevVertexCount;
         long m_PrevFileSize;
         TemporalKind m_PrevTemporalKind;
@@ -102,8 +106,27 @@ namespace GaussianSplatting4D.Editor
                 }
 
                 m_PrevFileSize = File.Exists(m_InputFile) ? new FileInfo(m_InputFile).Length : 0;
+                // liste de la plateforme posee a cote du fichier (copie d'un partage ou d'un montage importe) : proposee
+                var voisine = Path.Combine(Path.GetDirectoryName(m_InputFile) ?? "", "suppressions.json");
+                if (m_PrevFilePath != null || string.IsNullOrEmpty(m_RemovalsFile)) m_RemovalsFile = File.Exists(voisine) ? voisine : "";
                 m_PrevFilePath = m_InputFile;
             }
+
+            var rectSup = EditorGUILayout.GetControlRect(true);
+            m_RemovalsFile = m_FilePicker.PathFieldGUI(rectSup, new GUIContent("ITHACA Removal List",
+                "Optional: gaussian removal list of the ITHACA platform (suppressions.json, or a .4dgs whose index carries it). " +
+                "The listed gaussians of this file are left out of the asset; an entry that no longer matches the file is ignored."),
+                m_RemovalsFile, "json,4dgs", "RemovalListFile");
+            var cleSup = $"{m_InputFile}|{m_RemovalsFile}";
+            if (cleSup != m_PrevRemovalsKey)
+            {
+                m_PrevRemovalsKey = cleSup;
+                m_RemovalsInfo = null;
+                if (!string.IsNullOrWhiteSpace(m_RemovalsFile) && File.Exists(m_InputFile))
+                    try { m_RemovalsInfo = LoadRemovals(m_InputFile, m_RemovalsFile, out _); }
+                    catch (Exception ex) { m_RemovalsInfo = "unreadable list: " + ex.Message; }
+            }
+            if (!string.IsNullOrEmpty(m_RemovalsInfo)) EditorGUILayout.LabelField(" ", m_RemovalsInfo);
 
             if (m_PrevVertexCount > 0)
             {
@@ -388,12 +411,33 @@ namespace GaussianSplatting4D.Editor
             try
             {
                 GaussianFileReader.ReadFile(filePath, out data, out m_TemporalKind, out m_FtgsInfo);
+                if (!string.IsNullOrWhiteSpace(m_RemovalsFile))
+                {
+                    var info = LoadRemovals(filePath, m_RemovalsFile, out var bits);
+                    int n = GaussianSplatRuntimeLoader.RemoveSplats(ref data, bits, m_TemporalKind, out _);
+                    Debug.Log($"Gaussian Splat Creator: {Path.GetFileName(filePath)} : {info} ; {n} gaussians left out");
+                }
             }
             catch (Exception ex)
             {
                 m_ErrorMessage = ex.Message;
             }
             return data;
+        }
+
+        // entree de la liste pour ce fichier (par son nom, sinon par gaussiennes, taille et empreinte) ; bits = null si
+        // aucune ; texte d'etat pour la fenetre
+        static string LoadRemovals(string filePath, string listPath, out byte[] bits)
+        {
+            bits = null;
+            if (!File.Exists(listPath)) return "list file not found";
+            var texte = Format4dgs.Est4dgs(listPath) ? Format4dgs.LireIndexLocal(listPath) : File.ReadAllText(listPath);
+            var liste = GaussianRemovals.Parse(texte);
+            if (liste == null) return "no removal in this list";
+            var e = liste.Find(Path.GetFileName(filePath), filePath);
+            if (e == null) return "no entry for this file (other file, or the render was made again)";
+            bits = GaussianRemovals.Decode(e);
+            return $"{e.nombre:N0} of {e.n:N0} gaussians removed";
         }
 
         [BurstCompile]

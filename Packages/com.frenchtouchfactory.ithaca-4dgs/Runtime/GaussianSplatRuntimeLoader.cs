@@ -136,24 +136,8 @@ namespace GaussianSplatting4D.Runtime
         static Prepared PrepareCore(string filePath, Quality quality, int maxSHDegree, byte[] removed = null)
         {
             GaussianFileReader.ReadFile(filePath, out NativeArray<InputSplatData> splats, out TemporalKind kind, out FtgsHeaderInfo ftgs, maxSHDegree);
-            int[] origine = null;
-            int retirees = 0;
-            if (removed != null && removed.Length == splats.Length && kind != TemporalKind.FourC4D)
-            {
-                // liste de suppressions : gaussiennes du fichier retirees avant tout le reste (bornes, Morton, encodage)
-                int garde = 0;
-                for (int i = 0; i < removed.Length; ++i) if (removed[i] == 0) ++garde;
-                if (garde < splats.Length)
-                {
-                    var g = new NativeArray<InputSplatData>(garde, Allocator.Persistent);
-                    origine = new int[garde];
-                    for (int i = 0, j = 0; i < splats.Length; ++i)
-                        if (removed[i] == 0) { g[j] = splats[i]; origine[j++] = i; }
-                    retirees = splats.Length - garde;
-                    splats.Dispose();
-                    splats = g;
-                }
-            }
+            // liste de suppressions : gaussiennes du fichier retirees avant tout le reste (bornes, Morton, encodage)
+            int retirees = RemoveSplats(ref splats, removed, kind, out int[] origine);
             try
             {
                 var r = new Prepared { name = Path.GetFileNameWithoutExtension(filePath), splatCount = splats.Length, removed = retirees };
@@ -199,6 +183,28 @@ namespace GaussianSplatting4D.Runtime
             {
                 splats.Dispose();
             }
+        }
+
+        /// <summary>Liste de suppressions (Utils.GaussianRemovals.Decode : un octet par gaussienne du fichier, 1 = retiree)
+        /// appliquee aux gaussiennes lues d'un fichier : splats remplace par les gaussiennes gardees (l'ancien tableau est
+        /// libere), origin = rang dans le fichier de chacune (null si rien n'est retire). Sans effet si la liste n'a pas
+        /// la taille du fichier ou pour une sequence 4C4D (Low Quality). Rend le nombre de gaussiennes retirees. Sert au
+        /// chargement pendant l'execution et au createur d'assets de l'editeur.</summary>
+        public static int RemoveSplats(ref NativeArray<InputSplatData> splats, byte[] removed, TemporalKind kind, out int[] origin)
+        {
+            origin = null;
+            if (removed == null || !splats.IsCreated || removed.Length != splats.Length || kind == TemporalKind.FourC4D) return 0;
+            int garde = 0;
+            for (int i = 0; i < removed.Length; ++i) if (removed[i] == 0) ++garde;
+            if (garde == splats.Length) return 0;
+            var g = new NativeArray<InputSplatData>(garde, Allocator.Persistent);
+            origin = new int[garde];
+            for (int i = 0, j = 0; i < splats.Length; ++i)
+                if (removed[i] == 0) { g[j] = splats[i]; origin[j++] = i; }
+            int retirees = splats.Length - garde;
+            splats.Dispose();
+            splats = g;
+            return retirees;
         }
 
         // boundsForModel du lecteur du site (ftgs.js) : centiles 1 et 99 % sur au plus 8192 gaussiennes

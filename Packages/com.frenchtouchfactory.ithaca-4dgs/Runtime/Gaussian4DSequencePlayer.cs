@@ -113,6 +113,7 @@ namespace GaussianSplatting4D.Runtime
             // de la liste (partages) ; ou la liste elle-meme (index .4dgs, montages importes)
             public string suppressions;
             [NonSerialized] public Utils.GaussianRemovals removals;
+            [NonSerialized] public bool suppressionsLues;      // lien « suppressions » deja lu (rendu rouvert : pas relu)
             [NonSerialized] public Trajectoire trajectoire;
             [NonSerialized] public List<SonPlage> sonsPlage;   // .4dgs : pistes son, plages d'octets du fichier
         }
@@ -213,7 +214,9 @@ namespace GaussianSplatting4D.Runtime
             info.trajectoire = Trajectoire.Lire(json);
             if ((info.sequences == null || info.sequences.Length == 0) && !string.IsNullOrEmpty(info.fichier?.url))
             {
-                Open4dgs(info.fichier.url, info.titre);
+                // liste de suppressions du partage (13/12/2026) : gardee avec le .4dgs (copie hors ligne d'une application),
+                // preferee a celle de l'index
+                Open4dgs(info.fichier.url, info.titre, info.suppressions);
                 return;
             }
             Open(info);
@@ -221,17 +224,18 @@ namespace GaussianSplatting4D.Runtime
 
         // Video en un seul fichier .4dgs (lien http(s) ou chemin local) : index lu a la fin du fichier, puis sequences et
         // son lus par plages d'octets au fil de la lecture (format : Utils/Format4dgs.cs)
-        public void Open4dgs(string url, string titre = null)
+        // suppressions : lien ou chemin d'une liste de suppressions (partage) ; vide : celle de l'index du .4dgs
+        public void Open4dgs(string url, string titre = null, string suppressions = null)
         {
             Close();
             state = State.Loading;
             status = "ouverture du fichier .4dgs…";
-            m_Ouverture = StartCoroutine(Ouvrir4dgs(url, titre));
+            m_Ouverture = StartCoroutine(Ouvrir4dgs(url, titre, suppressions));
         }
 
         Coroutine m_Ouverture;
 
-        IEnumerator Ouvrir4dgs(string url, string titre)
+        IEnumerator Ouvrir4dgs(string url, string titre, string suppressions = null)
         {
             string json = null;
             if (!IsRemote(url))
@@ -276,6 +280,7 @@ namespace GaussianSplatting4D.Runtime
                 cadrage = idx.cadrage,
                 colorimetrie = idx.colorimetrie,
                 removals = Utils.GaussianRemovals.Parse(json),           // liste de suppressions de l'index (12/12/2026)
+                suppressions = suppressions,                             // liste du partage (13/12/2026), lue dans Run
                 trajectoire = Trajectoire.Lire(json),
                 sequences = Array.ConvertAll(idx.sequences, b => new SequenceInfo { url = url, format = b.encodage == "trgz1" ? "trgz" : "ftgsz", premiere = b.premiere, images = b.images, offset = b.offset, octets = b.octets,
                                                                                   trainPremiere = b.entrainement_images > 0 ? b.entrainement_premiere : b.premiere, trainImages = b.entrainement_images }),
@@ -547,9 +552,12 @@ namespace GaussianSplatting4D.Runtime
                 Fail("rendu ou modele de lecteur absent");
                 yield break;
             }
-            // liste de suppressions de gaussiennes (12/12/2026) : lue une fois, avant la premiere sequence ; illisible : ignoree
-            if (rendu.removals == null && !string.IsNullOrEmpty(rendu.suppressions))
+            // liste de suppressions de gaussiennes (12/12/2026) : lue une fois, avant la premiere sequence ; illisible : ignoree.
+            // 13/12/2026 : .4dgs ouvert depuis un partage, la liste du partage (a jour) remplace celle de l'index ; si elle
+            // ne se lit pas (hors ligne, lien expire), celle de l'index reste
+            if (!string.IsNullOrEmpty(rendu.suppressions) && !rendu.suppressionsLues)
             {
+                rendu.suppressionsLues = true;
                 string texte = null;
                 if (IsRemote(rendu.suppressions))
                 {
@@ -561,8 +569,11 @@ namespace GaussianSplatting4D.Runtime
                 else
                     try { texte = File.ReadAllText(rendu.suppressions.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? new Uri(rendu.suppressions).LocalPath : rendu.suppressions); }
                     catch (Exception) { texte = null; }
-                try { rendu.removals = Utils.GaussianRemovals.Parse(texte); } catch (Exception) { rendu.removals = null; }
-                if (texte != null && rendu.removals == null) Debug.LogWarning("[Gaussian4DSequencePlayer] liste de suppressions illisible : ignoree");
+                Utils.GaussianRemovals lue = null;
+                try { lue = Utils.GaussianRemovals.Parse(texte); } catch (Exception) { lue = null; }
+                if (lue != null) rendu.removals = lue;
+                else if (texte != null) Debug.LogWarning("[Gaussian4DSequencePlayer] liste de suppressions illisible : ignoree");
+                else if (rendu.removals == null) Debug.LogWarning("[Gaussian4DSequencePlayer] liste de suppressions introuvable : gaussiennes toutes gardees");
             }
             m_Scene = new GameObject("Scene").transform;
             m_Scene.SetParent(transform, false);

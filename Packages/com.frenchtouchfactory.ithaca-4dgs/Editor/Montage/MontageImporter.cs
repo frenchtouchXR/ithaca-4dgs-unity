@@ -564,7 +564,7 @@ namespace GaussianSplatting4D.Editor
         }
 
         // modèle des lecteurs de séquences (désactivé) : rendu des gaussiennes du package, réglé comme celui de l'application
-        static Gaussian4DSplatRenderer ModeleGaussiennes(Transform parent)
+        internal static Gaussian4DSplatRenderer ModeleGaussiennes(Transform parent)
         {
             var go = new GameObject("ModeleGaussiennes");
             go.transform.SetParent(parent, false);

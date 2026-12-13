@@ -7,7 +7,8 @@ with temporal playback support for 4D PLY files — 4D rotation models (`t`, `sc
 and velocity models (`time`, `log_duration`, `velocity_*`), detected automatically on import —
 and for the compact **`.ftgsz`** compressed 4D format (about a quarter of the PLY size).
 
-Version 0.2.1 makes imported montages playable in Android / Meta Quest builds. Version 0.2.0 added the import of ITHACA **« Mes Montages »** scenes as editable URP scenes (menu
+Versions 0.2.2 and 0.2.3 read the **gaussian removal list** saved on the ITHACA platform (shares, `.4dgs` files, imported
+montages, editor assets; see [Gaussian removal list](#gaussian-removal-list-ithaca-platform)). Version 0.2.1 makes imported montages playable in Android / Meta Quest builds. Version 0.2.0 added the import of ITHACA **« Mes Montages »** scenes as editable URP scenes (menu
 **ITHACA ▸ Importer un montage…**), relighting of the splats by Unity lights, URP shadows between splats and meshes,
 gaze at camera and the montage effects (see [Importing an ITHACA montage](#importing-an-ithaca-montage-mes-montages--unity-urp)).
 
@@ -188,6 +189,21 @@ each sequence being prepared in 0.5 s.
    are copied once (streamed, per build version) from the APK to `Application.persistentDataPath/ITHACA/Montages/`
    on the first launch; the montage clock waits for the copy (`MontageTimeline.progressionCopie`), free space is
    checked first, and `MontageCopie.Supprimer()` deletes the copy (0.2.1).
+
+### Gaussian removal list (ITHACA platform)
+
+The owner of a render can remove gaussians on the platform with the « Sélecteur de gaussiennes » (Mes données ▸
+Cadrer). The render's files do not change. A list of the removed gaussians of each sequence file (format:
+`Runtime/Utils/GaussianRemovals.cs`) goes with the render, and every reader applies it when loading:
+- `Gaussian4DSequencePlayer` reads it from the share JSON (`suppressions`: link or local path), from the index of a
+  `.4dgs` file, and from imported montages (`MontageSegment.suppressionsJson`, also in builds). When a share is reduced
+  to its `.4dgs` file, its `suppressions` link is used first, then the index list. `stats.removedGaussians` gives the
+  count for the last prepared sequence.
+- The creator window (**Tools ▸ Gaussian Splats ▸ Create GaussianSplatAsset**) takes an optional **ITHACA Removal
+  List**, for static 3DGS scenes as well as 4D sequences.
+
+The entry of a file is found by its name, else by its gaussian count, size and hash. An entry that no longer matches
+the file (render made again) is ignored. Renders without a list keep all their gaussians.
 
 ### Color correction and HSV filter
 

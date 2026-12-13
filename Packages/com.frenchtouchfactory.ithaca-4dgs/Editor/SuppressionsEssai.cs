@@ -35,6 +35,37 @@ namespace GaussianSplatting4D.Editor
             catch (Exception e) { Debug.LogError("SUPPRESSIONS capture : " + e); EditorApplication.Exit(1); }
         }
 
+        // Créateur d'assets de l'éditeur (Tools ▸ Gaussian Splats ▸ Create GaussianSplatAsset, 13/12/2026) :
+        //   -executeMethod GaussianSplatting4D.Editor.SuppressionsEssai.Createur -fichier <ply|ftgsz|trgz> -liste <json|4dgs|vide>
+        //   -sortie Assets/<dossier>   → asset créé (qualité Very High) et son nombre de gaussiennes dans le journal
+        public static void Createur()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string Arg(string n) { int i = Array.IndexOf(args, n); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
+            int code = 0;
+            try
+            {
+                var w = ScriptableObject.CreateInstance<GaussianSplatAssetCreator>();
+                var t = typeof(GaussianSplatAssetCreator);
+                const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                t.GetField("m_InputFile", F).SetValue(w, Arg("-fichier"));
+                t.GetField("m_RemovalsFile", F).SetValue(w, Arg("-liste") ?? "");
+                t.GetField("m_OutputFolder", F).SetValue(w, Arg("-sortie"));
+                t.GetField("m_Quality", F).SetValue(w, Enum.Parse(t.GetNestedType("DataQuality", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public), "VeryHigh"));
+                t.GetMethod("ApplyQualityLevel", F).Invoke(w, null);
+                t.GetMethod("CreateAsset", F).Invoke(w, null);
+                var err = t.GetField("m_ErrorMessage", F).GetValue(w) as string;
+                if (!string.IsNullOrEmpty(err)) throw new Exception(err);
+                var chemin = $"{Arg("-sortie")}/{Path.GetFileNameWithoutExtension(Arg("-fichier"))}.asset";
+                var a = AssetDatabase.LoadAssetAtPath<GaussianSplatAsset>(chemin);
+                Debug.Log($"SUPPRESSIONS créateur {chemin} : {(a ? a.splatCount.ToString() : "asset absent")} gaussiennes (liste « {Arg("-liste")} »)");
+                if (!a) code = 1;
+                UnityEngine.Object.DestroyImmediate(w);
+            }
+            catch (Exception e) { Debug.LogError("SUPPRESSIONS créateur : " + e); code = 1; }
+            EditorApplication.Exit(code);
+        }
+
         public static void Lancer()
         {
             var args = Environment.GetCommandLineArgs();

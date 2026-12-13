@@ -18,6 +18,7 @@ montage.ithaca-unity.zip
     ├── productions/<prod>/final/son/ogg/<nom>.ogg                (copie Ogg, lue par Unity partout)
     ├── productions/<prod>/final/son/propre/<nom>.m4a             (facultatif : ignoré quand l'Ogg est là)
     ├── productions/<prod>/…/<scène>.ply|.spz|.ftgsz              (scènes 3DGS : clés de « scenes »)
+    ├── productions/<prod>/suppressions.json                      (si le rendu a une liste de suppressions de gaussiennes)
     └── montages/imports/modeles_prets/<nom>.<n>.glb, montages/imports/sons/…, …
 ```
 
@@ -45,7 +46,8 @@ Remplacement des liens (chaque lien signé `https://donnees.ithaca.eu/<seau>/<ch
 | `rendus.<prod>.squelette` | `"fichiers/productions/<prod>/final/squelette/squelette.json"` |
 | `rendus.<prod>.sons[i].ogg` / `.m4a` | `"fichiers/productions/<prod>/final/son/ogg/<nom>.ogg"` |
 | `rendus.<prod>.scenes.<ply>` (rendu 3DGS) | `"fichiers/productions/<prod>/…/<scène>"` |
-| `rendus.<prod>.cadrage`, `.colorimetrie`, `.k` | inchangés (valeurs, pas des liens) |
+| `rendus.<prod>.suppressions` (liste de suppressions, rendus 4D et 3DGS) | `"fichiers/productions/<prod>/suppressions.json"` |
+| `rendus.<prod>.cadrage`, `.colorimetrie`, `.k`, `.suppressions_version` | inchangés (valeurs, pas des liens) |
 | `imports.<imp>.glb` (modèle) | `"fichiers/montages/imports/modeles_prets/<nom>.<n>.glb"` |
 | `imports.<imp>.ogg` / `.m4a` (son) | `"fichiers/montages/imports/…/<nom>.ogg"` |
 | `imports.<imp>.scene` (scène 3DGS importée) | `"fichiers/montages/imports/…/<scène>"` |
@@ -56,10 +58,19 @@ Aucun champ de `partage.json` ne doit plus commencer par `http://` ou `https://`
 
 1. Extrait l'archive dans `Temp/`. Vérifie la présence de `partage.json` et `montage.json`, puis la valeur de `format` et `version_format ≤ 1`.
 2. Traite chaque chemin `fichiers/…` comme un lien du site : il le copie à la même place locale que pour un import par lien.
-   - Rendus : `Assets/ITHACA/Montages/<nom>/rendus/<prod>/{manifest.json, squelette.json, sequences/, rig/, son/}`.
+   - Rendus : `Assets/ITHACA/Montages/<nom>/rendus/<prod>/{manifest.json, squelette.json, suppressions.json, sequences/, scenes/, rig/, son/}`.
+   - Liste de suppressions : recopiée à chaque import, même si le rendu n'a pas changé. Son texte est gardé dans le segment
+     (`MontageSegment.suppressionsJson`), il est donc embarqué dans la scène. Il s'applique en édition, en Play et dans les
+     constructions (Windows, et Android / Quest après la copie de `MontageCopie`).
    - Imports : `imports/<nom de l'import>.glb|.ogg`.
    - Le dossier `<nom>` est le titre, simplifié.
 3. Écrit le `partage.json` local, importe les GLB et les sons dans Unity, puis construit la scène `<nom>.unity`.
+
+## Liste de suppressions de gaussiennes
+
+Le site enregistre une liste de suppressions non destructive, réglée par le propriétaire avec le « Sélecteur de gaussiennes » (Mes données ▸ Cadrer). Sa copie `productions/<prod>/suppressions.json` est un fichier de l'archive comme les autres : `{"v": 1, "sequences": {<nom du fichier de la séquence ou de la scène>: {"n", "octets", "empreinte", "nombre", "plages"}}}`. Le format est décrit dans `Runtime/Utils/GaussianRemovals.cs`.
+
+Pour chaque fichier, le lecteur prend l'entrée de son nom. À défaut, il prend celle dont le nombre de gaussiennes, la taille et l'empreinte (FNV-1a des 64 premiers Kio) correspondent au fichier. Il retire alors les gaussiennes listées avant de préparer le modèle. Une entrée qui ne correspond plus au fichier est ignorée, par exemple quand le rendu a été refait. Sans champ `suppressions`, toutes les gaussiennes sont gardées, comme avant.
 
 ## Exemple minimal de `partage.json`
 
@@ -73,6 +84,7 @@ Aucun champ de `partage.json` ne doit plus commencer par `http://` ou `https://`
       "sequences": { "seq001.trgz": "fichiers/productions/Abdul03bis-275-261207-001438/final/sequences/seq001.trgz" },
       "sons": [ { "ogg": "fichiers/productions/Abdul03bis-275-261207-001438/final/son/ogg/Abdul03bis.ogg" } ],
       "cadrage": { "position": [0, 0, 0], "rotation": [0, 0, 0], "echelle": 1 },
+      "suppressions": "fichiers/productions/Abdul03bis-275-261207-001438/suppressions.json", "suppressions_version": "b9a87d2ca3fc",
       "squelette": "fichiers/productions/Abdul03bis-275-261207-001438/final/squelette/squelette.json",
       "rig": { "seq001.trgz": "fichiers/productions/Abdul03bis-275-261207-001438/final/squelette/rig/seq001.rig.gz" } } },
   "imports": { "montages/imports/modeles/11_headline_stats/11_headline_stats.glb": {

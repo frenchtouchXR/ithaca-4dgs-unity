@@ -5,15 +5,23 @@ All notable changes to this package will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.3] - 2026-12-13
 
-### Gaussian removal list of the ITHACA platform (2026-12-12)
-- `Utils/GaussianRemovals.cs`: the non-destructive removal list saved with the platform's "Gaussian selector" is read
-  from a share (`suppressions` link), a `.4dgs` index or an imported montage (`MontageSegment.suppressionsJson`), and the
-  listed gaussians of each sequence file are dropped in `GaussianSplatRuntimeLoader.Prepare` before the Morton order
-  (`order` keeps the rank in the file, so automatic rig weights stay right). Entries are matched by file name, else by
-  gaussian count, file size and FNV-1a hash of the first 64 KiB; an entry that no longer matches is ignored.
-- `SequenceInfo.nom`, `RenduInfo.suppressions`, `Stats.removedGaussians`; batch test `Editor/SuppressionsEssai.cs`.
+### Gaussian removal list: every path checked with a real list, editor assets, `.4dgs` from a share
+- Checked with a real list of the platform (25 sequences of a 27-sequence HD 4DGS render, 6,885 gaussians): shared
+  render, `.4dgs` index, imported montage (archive and share link, edit mode, Play, Windows build, Android copy) keep
+  exactly the gaussians of the reference (`orchestrateur/suppressions.py`), rank by rank.
+- Editor assets: **Tools ▸ Gaussian Splats ▸ Create GaussianSplatAsset** has an optional **ITHACA Removal List** field
+  (`suppressions.json`, or a `.4dgs` whose index carries the list; filled automatically when a `suppressions.json` lies
+  next to the input file). The listed gaussians of the file are left out of the asset (static 3DGS scenes and 4D
+  sequences; entry by file name, else by gaussian count, size and hash; an entry that no longer matches is ignored).
+- `GaussianSplatRuntimeLoader.RemoveSplats`: the filtering shared by the runtime loader and the creator window.
+- `Gaussian4DSequencePlayer`: a share description reduced to its `.4dgs` file (`fichier`) keeps its `suppressions` link
+  (`Open4dgs(url, titre, suppressions)`); this list (current) is used instead of the one in the `.4dgs` index, which
+  stays the fallback when the link cannot be read (offline, expired link). Renders without a list play as before.
+- Batch tests: `Editor/SuppressionsEssaiLecture.cs` (share or `.4dgs` description played in Play mode, captures and
+  gaussian counts per sequence), `SuppressionsEssai.Createur` (creator window).
+- `docs/format_archive_unity.md`: the `suppressions` file of each render in the export archive.
 
 ## [0.2.2] - 2026-12-12
 
@@ -24,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the first 64 KiB; an entry that no longer matches is ignored). Same gaussians as the web viewer and the JS player.
 - Read from a share (`suppressions` link), a `.4dgs` index and imported montages (`MontageSegment.suppressionsJson`).
 - Limits: Low Quality (4C4D) sequences and files over 2 GiB keep all their gaussians.
+- `SequenceInfo.nom`, `RenduInfo.suppressions`, `Stats.removedGaussians`; batch test `Editor/SuppressionsEssai.cs`.
 
 ## [0.2.1] - 2026-12-12
 

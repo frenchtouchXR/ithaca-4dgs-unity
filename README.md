@@ -11,6 +11,9 @@ editable URP scenes (menu **ITHACA ▸ Importer un montage…**), with the captu
 **URP shadows** in both directions (people ↔ meshes and ground), **gaze at camera** and the montage **effects**.
 Since **0.2.1**, an imported montage also plays in **Android / Meta Quest** builds (its files are copied from the APK
 to the device on the first launch).
+Since **0.2.2**, the **gaussian removal list** of the ITHACA platform (gaussians removed by the owner, non-destructively)
+is applied to shared renders, `.4dgs` files and imported montages; **0.2.3** checks every path with a real list and adds
+it to the asset creator window.
 
 [![Screenshot](docs/Images/Screenshot_1.webp)](docs/Images/Screenshot_1.webp)
 
