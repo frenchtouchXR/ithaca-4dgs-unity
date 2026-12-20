@@ -9,7 +9,9 @@
 //   - lumières du ciel (lumieresCiel) : seul le ciel le plus récent éclaire (s'il a « eclaire ») : ambiante ciel → sol
 //     (ajoutée aux segments « ambiante », MontageTimeline.Ambiante) et soleil ou lune = Light directionnelle du segment,
 //     direction (rx = −e, ry = az + rot) avec la convention des lumières « soleil » de l'importeur, ombres si nuages < 0,85,
-//     douceur 0,2 + 0,6 × nuages, intensité astre × (1 − 0,75 × nuages), ambiante × (1 + 0,25 × nuages) ; la Light est
+//     douceur 0,2 + 0,6 × nuages, intensité astre × (1 − 0,75 × nuages), ambiante × (1 + 0,25 × nuages) ; réglages de
+//     lumière du segment (20/12/2026) : astreI, ambI (× intensités), douceur, ombres (automatiques si absents), hauteur
+//     (remplace la hauteur du ciel pour la lumière ET l'astre dessiné) ; la Light est
 //     décrite aux gaussiennes « éclairées » par Gaussian4DUnityLights comme les autres lumières importées.
 // Composant de la racine du montage (à côté de MontageTimeline, qui l'appelle à chaque image : édition, Play,
 // construction). Le matériau de la scène (asset Ciel.mat du montage, état au début) n'est jamais modifié : une copie
@@ -166,7 +168,7 @@ namespace GaussianSplatting4D.Runtime
             m.SetVector("_Hor" + x, L(C.hor, Color.black));
             m.SetVector("_Sol" + x, L(C.sol, Color.black));
             m.SetVector("_AstreC" + x, C.aAstre ? L(a.c, Color.black) : Vector4.zero);
-            Vector3 d = C.aAstre ? CielsMontage.DirectionAstreSite(a.e, a.az + z.cielRot) : new Vector3(0, -1, 0);
+            Vector3 d = C.aAstre ? CielsMontage.DirectionAstreSite(Hauteur(z), a.az + z.cielRot) : new Vector3(0, -1, 0);
             m.SetVector("_AstreD" + x, new Vector4(d.x, d.y, d.z, 0));
             m.SetVector("_NuagesC" + x, L(C.nuagesC ?? (C.jour ? "#f4f6f8" : "#2d3548"), Color.white));
             m.SetVector("_OmbreN" + x, L(C.ombreN ?? (C.jour ? "#a9b3c0" : "#11151f"), Color.gray));
@@ -189,6 +191,15 @@ namespace GaussianSplatting4D.Runtime
             m.SetVector(kFond, new Vector4(fond.r, fond.g, fond.b, 1));    // valeur affichée (#rrggbb du fond), sans conversion
         }
 
+        /// <summary>Hauteur de l'astre (degrés) : réglage « hauteur » du segment, sinon celle du ciel.</summary>
+        public static float Hauteur(MontageSegment z) => z.hauteurReglee ? z.hauteur : CielsMontage.De(z.ciel).astre.e;
+
+        /// <summary>Douceur des ombres de l'astre : réglage « douceur » (0–1), sinon automatique 0,2 + 0,6 × nuages.</summary>
+        public static float Douceur(MontageSegment z) => z.douceurCiel >= 0 ? Mathf.Clamp01(z.douceurCiel) : 0.2f + 0.6f * Mathf.Clamp01(z.nuages);
+
+        /// <summary>L'astre projette des ombres : réglage « ombres », sinon automatique (nuages < 0,85).</summary>
+        public static bool Ombres(MontageSegment z) => z.ombresCiel == MontageSegment.Auto.Automatique ? Mathf.Clamp01(z.nuages) < 0.85f : z.ombresCiel == MontageSegment.Auto.Oui;
+
         // ---- lumières du ciel le plus récent (lumieresCiel)
         /// <summary>Ambiante du ciel affiché (couleurs linéaires × intensité) ; false : pas de ciel qui éclaire.</summary>
         public static bool Ambiante(IReadOnlyList<MontageSegment> segs, float t, out Color cielLin, out Color solLin)
@@ -201,7 +212,7 @@ namespace GaussianSplatting4D.Runtime
             var C = CielsMontage.De(z.seg.ciel);
             float k = (z.seg.cielLum != 0 ? z.seg.cielLum : 1) * z.op, couvre = Mathf.Clamp01(z.seg.nuages);
             var te = CielsMontage.Lin(z.seg.teinte);
-            float i = C.ambI * k * (1 + 0.25f * couvre);
+            float i = C.ambI * k * (1 + 0.25f * couvre) * z.seg.ambI;
             // teinter : couleur linéaire × teinte, repassée en #rrggbb (bornée) comme le site, puis relue en linéaire
             cielLin = CielsMontage.Lin(CielsMontage.Srgb(CielsMontage.Lin(CielsMontage.Hex(C.ambC, Color.white)) * te)) * i;
             solLin = CielsMontage.Lin(CielsMontage.Srgb(CielsMontage.Lin(CielsMontage.Hex(C.ambSol, Color.white)) * te)) * i;
@@ -222,19 +233,19 @@ namespace GaussianSplatting4D.Runtime
                 bool allume = dernier.HasValue && dernier.Value.seg == s && s.cielEclaire && C.aAstre && C.astre.i > 0;
                 float op = allume ? dernier.Value.op : 0;
                 float couvre = Mathf.Clamp01(s.nuages);
-                float i = allume ? C.astre.i * (s.cielLum != 0 ? s.cielLum : 1) * op * (1 - 0.75f * couvre) : 0;
+                float i = allume ? C.astre.i * (s.cielLum != 0 ? s.cielLum : 1) * op * (1 - 0.75f * couvre) * s.astreI : 0;
                 l.type = LightType.Directional;
                 l.enabled = allume && i > 0;
                 l.intensity = i;
                 if (C.aAstre)
                 {
                     l.color = CielsMontage.Srgb(CielsMontage.Lin(CielsMontage.Hex(C.astre.c, Color.white)) * CielsMontage.Lin(s.teinte));
-                    var dir = CielsMontage.DirectionLumiere(-C.astre.e, C.astre.az + s.cielRot);
+                    var dir = CielsMontage.DirectionLumiere(-Hauteur(s), C.astre.az + s.cielRot);
                     var rot = Quaternion.LookRotation(dir, Mathf.Abs(dir.y) > 0.99f ? Vector3.forward : Vector3.up);
                     if (Quaternion.Angle(l.transform.rotation, rot) > 1e-3f) l.transform.rotation = rot;
                 }
-                bool ombres = couvre < 0.85f;
-                s.douceur = 0.2f + 0.6f * couvre;
+                bool ombres = Ombres(s);
+                s.douceur = Douceur(s);
                 var mode = ombres ? (s.douceur > 0 ? LightShadows.Soft : LightShadows.Hard) : LightShadows.None;
                 if (l.shadows != mode) l.shadows = mode;
                 l.shadowStrength = 1;

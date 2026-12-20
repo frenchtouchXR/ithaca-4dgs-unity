@@ -604,6 +604,13 @@ namespace GaussianSplatting4D.Editor
             ms.etoiles = Mathf.Max(0, F(x, "etoiles"));
             ms.teinte = CielsMontage.Hex(MontageJson.Texte(x, "teinte"), Color.white);
             ms.cielEclaire = MontageJson.Booleen(x, "eclaire", true);
+            // réglages de lumière (20/12/2026) : absents ou null = comportement du ciel
+            ms.astreI = MontageJson.A(x, "astreI") ? Mathf.Max(0, F(x, "astreI", 1)) : 1;
+            ms.ambI = MontageJson.A(x, "ambI") ? Mathf.Max(0, F(x, "ambI", 1)) : 1;
+            ms.douceurCiel = MontageJson.A(x, "douceur") ? Mathf.Clamp01(F(x, "douceur")) : -1;
+            ms.ombresCiel = MontageJson.A(x, "ombres") ? (MontageJson.Booleen(x, "ombres", true) ? MontageSegment.Auto.Oui : MontageSegment.Auto.Non) : MontageSegment.Auto.Automatique;
+            ms.hauteurReglee = MontageJson.A(x, "hauteur");
+            ms.hauteur = ms.hauteurReglee ? F(x, "hauteur") : C.astre.e;
             ms.intensite = 1;
             if (!C.aAstre || C.astre.i <= 0) return;
             var l = ms.gameObject.AddComponent<Light>();

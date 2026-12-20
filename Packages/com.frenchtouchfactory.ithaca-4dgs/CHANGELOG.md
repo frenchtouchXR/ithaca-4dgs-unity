@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ambient added to the « ambiante » segments, sun or moon as a directional light with the importer's « soleil »
   convention, shadows below 0.85 cloud cover, softness 0.2 + 0.6 × clouds), driven by `MontageTimeline` in edit mode,
   Play and builds. The scene's material is never modified while playing (unsaved copy, back to the asset on save / stop).
+- Sky light settings (same contract as the site): `astreI` (sun / moon intensity factor), `ambI` (ambient factor),
+  `douceur` (shadow softness, automatic 0.2 + 0.6 × clouds when absent), `ombres` (casts shadows, automatic below 0.85
+  cloud cover when absent), `hauteur` (sun / moon elevation for both the light direction and the drawn disc). Skies
+  without these fields behave exactly as before.
 - `docs/format_archive_unity.md`: « ciel » segments.
 - Batch test `Editor/Montage/MontageEssaiCiel.cs`: imports a small montage with four skies (overlap, fade in, fade out,
   crossfade), checks skies, blend factors, light, shadows, ambient and directions at several times, then one capture per

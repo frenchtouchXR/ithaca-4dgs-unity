@@ -7,7 +7,9 @@
 //      bleu     0–6 s,  fondu d'entrée 1 s, piste c1 ;
 //      couchant 4–10 s, rotation 20°, teinte, piste c2 (chevauche bleu de 4 à 6 s : passage d'un ciel à l'autre) ;
 //      orage    10–14 s, nuages 0,97 (pas d'ombres), piste c3 ;
-//      lune     14–18 s, n'éclaire pas, fondu de sortie 2 s, piste c3, fondu enchaîné orage → lune de 1 s.
+//      lune     14–18 s, n'éclaire pas, fondu de sortie 2 s, piste c3, fondu enchaîné orage → lune de 1 s ;
+//      couvert  18–22 s, nuages 0,92 avec les 5 réglages de lumière : astreI 2, ambI 0,5, douceur 0,1, ombres oui
+//               (automatique : non), hauteur 60° (au lieu de 40°).
 // 2. Vérifie à plusieurs instants, contre les formules de ciel.js / scene.js recalculées ici : ciels présents, calques et
 //    opacités (mélange), Light allumée, intensité, ombres, douceur, direction, ambiante ; puis la même chose par
 //    l'horloge du montage (aperçu en mode édition : RenderSettings.skybox = copie réglée du matériau).
@@ -44,7 +46,7 @@ namespace GaussianSplatting4D.Editor
         static string N(float x) => x.ToString("0.####", CultureInfo.InvariantCulture);
 
         const string Montage = @"{
-  ""version"": 1, ""nom"": ""Essai ciel"", ""inPt"": 0, ""outPt"": 18,
+  ""version"": 1, ""nom"": ""Essai ciel"", ""inPt"": 0, ""outPt"": 22,
   ""vue"": { ""p"": [0, 1.6, 4], ""c"": [0, 1.2, 0] },
   ""segs"": [
     { ""id"": ""c_bleu"", ""k"": ""ciel"", ""g"": ""bleu"", ""nom"": ""Bleu"", ""a"": 0, ""b"": 6, ""p"": ""c1"", ""lum"": 1, ""rot"": 0, ""nuages"": 0.05, ""vitN"": 1,
@@ -54,7 +56,9 @@ namespace GaussianSplatting4D.Editor
     { ""id"": ""c_orage"", ""k"": ""ciel"", ""g"": ""orage"", ""nom"": ""Orage"", ""a"": 10, ""b"": 14, ""p"": ""c3"", ""lum"": 1, ""rot"": 0, ""nuages"": 0.97, ""vitN"": 1,
       ""brume"": 0.55, ""etoiles"": 0, ""teinte"": ""#ffffff"", ""eclaire"": true },
     { ""id"": ""c_lune"", ""k"": ""ciel"", ""g"": ""lune"", ""nom"": ""Lune"", ""a"": 14, ""b"": 18, ""p"": ""c3"", ""lum"": 1, ""rot"": 0, ""nuages"": 0.12, ""vitN"": 1,
-      ""brume"": 0.12, ""etoiles"": 0.55, ""teinte"": ""#ffffff"", ""eclaire"": false, ""effets"": [ { ""id"": ""f2"", ""type"": ""fondu"", ""sens"": ""sortie"", ""d"": 2 } ] }
+      ""brume"": 0.12, ""etoiles"": 0.55, ""teinte"": ""#ffffff"", ""eclaire"": false, ""effets"": [ { ""id"": ""f2"", ""type"": ""fondu"", ""sens"": ""sortie"", ""d"": 2 } ] },
+    { ""id"": ""c_couvert"", ""k"": ""ciel"", ""g"": ""couvert"", ""nom"": ""Couvert réglé"", ""a"": 18, ""b"": 22, ""p"": ""c4"", ""lum"": 1, ""rot"": 0, ""nuages"": 0.92, ""vitN"": 1,
+      ""brume"": 0.45, ""etoiles"": 0, ""teinte"": ""#ffffff"", ""eclaire"": true, ""astreI"": 2, ""ambI"": 0.5, ""douceur"": 0.1, ""ombres"": true, ""hauteur"": 60 }
   ],
   ""enchaines"": [ { ""de"": ""c_orage"", ""vers"": ""c_lune"", ""d"": 1 } ]
 }";
@@ -98,7 +102,7 @@ namespace GaussianSplatting4D.Editor
 
                 tl.apercuEdition = true; tl.lectureEdition = false; tl.pilotageExterne = true;
                 // étapes de l'horloge (mode édition) : instants du montage, puis un ciel par image
-                var etapes = new List<string> { "t:0.5", "t:5", "t:12", "t:14", "t:17.5" };
+                var etapes = new List<string> { "t:0.5", "t:5", "t:12", "t:14", "t:17.5", "t:20" };
                 if (captures) foreach (var n in CielsMontage.Noms) etapes.Add("p:" + n);
                 SessionState.SetString(Cle, string.Join("|", sortie, string.Join(",", etapes), "0", s_Erreurs.ToString(), captures ? "1" : "0"));
                 s_Images = 0;
@@ -131,12 +135,17 @@ namespace GaussianSplatting4D.Editor
         {
             var ciels = segs.Where(s => s.genre == MontageSegment.Genre.Ciel).ToArray();
             Verifier(tl && mc && mc.materiau && mc.materiau.shader.name == "ITHACA/Ciel Montage", "racine : MontageCiel et matériau « ITHACA/Ciel Montage »");
-            Verifier(ciels.Length == 4, $"4 segments ciel importés ({ciels.Length})");
+            Verifier(ciels.Length == 5, $"5 segments ciel importés ({ciels.Length})");
             Verifier(tl.piloterAmbiante, "ambiante pilotée (ciels qui éclairent)");
-            Verifier(Proche(tl.outPt, 18), $"outPt {N(tl.outPt)}");
+            Verifier(Proche(tl.outPt, 22), $"outPt {N(tl.outPt)}");
             Verifier(Camera.main && Camera.main.clearFlags == CameraClearFlags.Skybox, "caméra en fond Skybox");
             Verifier(RenderSettings.skybox == mc.materiau, "RenderSettings.skybox = Ciel.mat dans la scène enregistrée");
-            Verifier(ciels.Count(s => s.lumiere) == 4, $"une Light par ciel qui a un astre (bleu, couchant, orage, lune) : {ciels.Count(s => s.lumiere)}");
+            Verifier(ciels.Count(s => s.lumiere) == 5, $"une Light par ciel qui a un astre (bleu, couchant, orage, lune, couvert) : {ciels.Count(s => s.lumiere)}");
+            var cv = ciels.First(s => s.id == "c_couvert");
+            Verifier(Proche(cv.astreI, 2) && Proche(cv.ambI, 0.5f) && Proche(cv.douceurCiel, 0.1f) && cv.ombresCiel == MontageSegment.Auto.Oui && cv.hauteurReglee && Proche(cv.hauteur, 60),
+                     "réglages de lumière du couvert lus (astreI 2, ambI 0,5, douceur 0,1, ombres oui, hauteur 60°)");
+            Verifier(ciels.Where(s => s.id != "c_couvert").All(s => s.astreI == 1 && s.ambI == 1 && s.douceurCiel < 0 && s.ombresCiel == MontageSegment.Auto.Automatique && !s.hauteurReglee),
+                     "ciels sans réglages de lumière : valeurs automatiques (comportement inchangé)");
             var c = ciels.First(s => s.id == "c_couchant");
             Verifier(c.ciel == "couchant" && Proche(c.cielLum, 1.2f) && Proche(c.cielRot, 20) && Proche(c.vitN, 2) && Proche(c.nuages, 0.3f)
                      && ColorUtility.ToHtmlStringRGB(c.teinte) == "FFE8D0", "réglages du segment couchant lus (lum, rot, vitN, nuages, teinte)");
@@ -170,8 +179,11 @@ namespace GaussianSplatting4D.Editor
                         Verifier(Proche(s.lumiere.intensity, intensite), $"t = {N(t)} : intensité {N(s.lumiere.intensity)} (attendu {N(intensite)})");
                         Verifier(s.lumiere.shadows == ombres && Proche(s.douceur, douceur), $"t = {N(t)} : ombres {s.lumiere.shadows} (attendu {ombres}), douceur {N(s.douceur)} (attendu {N(douceur)})");
                         var C = CielsMontage.De(s.ciel);
-                        var vers = CielsMontage.DirectionLumiere(-C.astre.e, C.astre.az + s.cielRot);
-                        Verifier(Vector3.Angle(s.lumiere.transform.forward, vers) < 0.01f, $"t = {N(t)} : direction de la Light (rx = −{N(C.astre.e)}, ry = {N(C.astre.az + s.cielRot)})");
+                        float e = s.hauteurReglee ? s.hauteur : C.astre.e;
+                        var vers = CielsMontage.DirectionLumiere(-e, C.astre.az + s.cielRot);
+                        Verifier(Vector3.Angle(s.lumiere.transform.forward, vers) < 0.01f, $"t = {N(t)} : direction de la Light (rx = −{N(e)}, ry = {N(C.astre.az + s.cielRot)})");
+                        float hl = Mathf.Asin(-s.lumiere.transform.forward.y) * Mathf.Rad2Deg;
+                        Verifier(Proche(hl, e, 0.01f), $"t = {N(t)} : hauteur de la lumière {N(hl)}° (attendu {N(e)}°)");
                     }
                 }
                 bool amb = MontageCiel.Ambiante(segs, t, out var cc, out var cs);
@@ -196,6 +208,17 @@ namespace GaussianSplatting4D.Editor
             Un(14f, new[] { "orage", "lune" }, 0.5f, 0.5f, null, 0, LightShadows.None, 0, -1);
             // lune, fondu de sortie de 2 s : (18 − 17,5) / 2 = 0,25
             Un(17.5f, new[] { "lune" }, 0.25f, 0, null, 0, LightShadows.None, 0, -1);
+            // couvert réglé : astre 0,35 × (1 − 0,75 × 0,92) × 2 ; ombres imposées (auto : non), douceur 0,1 ; ambiante 0,75 × (1 + 0,25 × 0,92) × 0,5
+            Un(20f, new[] { "couvert" }, 1, 0, "couvert", 0.35f * (1 - 0.75f * 0.92f) * 2, LightShadows.Soft, 0.1f, 0.75f * (1 + 0.25f * 0.92f) * 0.5f);
+            // astre dessiné à la hauteur réglée : direction du matériau = −(direction de la Light)
+            var cvs = segs.First(s => s.id == "c_couvert");
+            var m = new Material(Shader.Find("ITHACA/Ciel Montage"));
+            MontageCiel.Regler(m, segs, 20f, Color.black);
+            Vector3 dA = m.GetVector("_AstreDA");
+            float hA = Mathf.Asin(dA.y) * Mathf.Rad2Deg;
+            Verifier(Proche(hA, 60, 0.01f) && (CielsMontage.SiteVersUnity(dA) + cvs.lumiere.transform.forward).magnitude < 1e-4f,
+                     $"t = 20 : astre dessiné à {N(hA)}° (réglage 60°), à l'opposé de la Light");
+            UnityEngine.Object.DestroyImmediate(m);
         }
 
         // ---- 3. horloge du montage (mode édition) et captures
@@ -233,6 +256,7 @@ namespace GaussianSplatting4D.Editor
                 // un ciel par image : le segment « bleu » prend le genre et les réglages par défaut du ciel (cielNeuf)
                 var nom = etape.Substring(2); var C = CielsMontage.De(nom);
                 bleu.ciel = nom; bleu.nuages = C.nuages; bleu.brume = C.brume; bleu.etoiles = C.etoiles; bleu.cielRot = 0; bleu.cielLum = 1; bleu.teinte = Color.white;
+                bleu.astreI = 1; bleu.ambI = 1; bleu.douceurCiel = -1; bleu.ombresCiel = MontageSegment.Auto.Automatique; bleu.hauteurReglee = false;
                 t = 3;
             }
             tl.apercuEdition = true; tl.lectureEdition = false; tl.pilotageExterne = true;
@@ -252,7 +276,7 @@ namespace GaussianSplatting4D.Editor
                 bool amb = MontageCiel.Ambiante(segs, t, out var cc, out _);
                 if (amb) Verifier(RenderSettings.ambientMode == AmbientMode.Trilight && RenderSettings.ambientSkyColor.maxColorComponent > 0,
                                   $"horloge t = {N(t)} : ambiante Trilight {RenderSettings.ambientSkyColor}");
-                if (captures && (t == 0.5f || t == 5f || t == 14f)) MontageCaptureEssai.Capturer(tl, "montage_ciel", e[0], t, "");
+                if (captures && (t == 0.5f || t == 5f || t == 14f || t == 20f)) MontageCaptureEssai.Capturer(tl, "montage_ciel", e[0], t, "");
             }
             else
             {
@@ -285,7 +309,7 @@ namespace GaussianSplatting4D.Editor
             if (ls.Count > 0)
             {
                 var z = ls[ls.Count - 1].seg; var C = CielsMontage.De(z.ciel);
-                if (C.aAstre) { az = C.astre.az + z.cielRot; e = C.astre.e; }
+                if (C.aAstre) { az = C.astre.az + z.cielRot; e = MontageCiel.Hauteur(z); }
             }
             var vers = -CielsMontage.DirectionLumiere(-e, az);
             var horiz = new Vector3(vers.x, 0, vers.z).normalized;

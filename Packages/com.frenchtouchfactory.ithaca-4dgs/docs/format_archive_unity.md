@@ -87,6 +87,11 @@ Depuis le 20/12/2026, `montage.json` peut contenir des segments de ciel procédu
 | `etoiles` | étoiles 0–1 | 0 |
 | `teinte` | `#rrggbb` multiplié au ciel et à ses lumières (blanc = neutre) | blanc |
 | `eclaire` | le ciel éclaire la scène : ambiante ciel → sol + soleil ou lune | `true` |
+| `astreI` | multiplie l'intensité du soleil ou de la lune | 1 |
+| `ambI` | multiplie l'intensité de l'ambiante du ciel | 1 |
+| `douceur` | douceur des ombres de l'astre, 0–1 | automatique : 0,2 + 0,6 × nuages (aussi `null`) |
+| `ombres` | l'astre projette des ombres | automatique : nuages < 0,85 (aussi `null`) |
+| `hauteur` | hauteur de l'astre, degrés : direction de la lumière (rx = −hauteur) ET astre dessiné | celle du genre (aussi `null`) |
 | `effets` | seuls les fondus (`fondu`, entrée / sortie) s'appliquent au ciel ; les fondus enchaînés (`enchaines`) aussi | — |
 
 Les couleurs et les astres de chaque genre sont la table `CIELS` de `ciel.js`, recopiée à l'identique dans `Runtime/Montage/MontageCiel.cs` (`CielsMontage`).
@@ -97,7 +102,7 @@ L'importeur crée :
 
 À la lecture (édition, Play, constructions), comme `cielA` / `lumieresA` du site :
 - ciels présents à `t` : segments visibles (étendue des fondus enchaînés comprise), triés par début. Les deux plus récents sont dessinés dans la même passe. Le plus récent apparaît pendant le chevauchement (`(t − a₂) / (min(b₁, b₂) − a₂)`). Les fondus mélangent le ciel au fond (couleur de fond de la caméra) ;
-- lumières : seul le ciel le plus récent éclaire, s'il a `eclaire`. Son ambiante ciel → sol (intensité × (1 + 0,25 × nuages)) s'ajoute aux segments « ambiante ». Son astre est une directionnelle : rx = −hauteur, ry = direction + `rot`, même convention que les lumières « soleil ». Intensité astre × `lum` × fondu × (1 − 0,75 × nuages), ombres si nuages < 0,85, douceur 0,2 + 0,6 × nuages. Les gaussiennes « éclairées » la reçoivent comme les autres lumières (`Gaussian4DUnityLights`).
+- lumières : seul le ciel le plus récent éclaire, s'il a `eclaire`. Son ambiante ciel → sol (intensité × (1 + 0,25 × nuages)) s'ajoute aux segments « ambiante ». Son astre est une directionnelle : rx = −hauteur, ry = direction + `rot`, même convention que les lumières « soleil ». Intensité astre × `lum` × fondu × (1 − 0,75 × nuages) × `astreI`, ambiante × `ambI`. Sans réglage : ombres si nuages < 0,85, douceur 0,2 + 0,6 × nuages, hauteur du genre. Dans Unity, la douceur règle le filtrage des ombres reçues par les gaussiennes ; les maillages URP gardent les ombres douces de l'asset URP (pas de douceur par lumière dans URP). Les gaussiennes « éclairées » la reçoivent comme les autres lumières (`Gaussian4DUnityLights`).
 
 ## Liste de suppressions de gaussiennes
 

@@ -113,6 +113,13 @@ namespace GaussianSplatting4D.Runtime
         [Tooltip("Teinte (blanc = neutre)")] public Color teinte = Color.white;
         [Tooltip("Le ciel éclaire la scène (« eclaire ») : ambiante ciel → sol et soleil ou lune (Light du segment), ombres comprises")]
         public bool cielEclaire = true;
+        public enum Auto { Automatique, Oui, Non }
+        [Tooltip("Intensité du soleil ou de la lune (« astreI », × 1 = celle du ciel)")] public float astreI = 1;
+        [Tooltip("Intensité de l'ambiante du ciel (« ambI », × 1 = celle du ciel)")] public float ambI = 1;
+        [Tooltip("Douceur des ombres de l'astre (« douceur », 0–1) ; négatif : automatique 0,2 + 0,6 × nuages")] public float douceurCiel = -1;
+        [Tooltip("L'astre projette des ombres (« ombres ») ; automatique : si nuages < 0,85")] public Auto ombresCiel = Auto.Automatique;
+        [Tooltip("Hauteur de l'astre imposée (« hauteur ») ; sinon celle du ciel")] public bool hauteurReglee;
+        [Tooltip("Hauteur de l'astre (degrés) : direction de la lumière et astre dessiné")] public float hauteur;
 
         // ---- état de lecture (Play)
         [NonSerialized] public MontageTimeline timeline;
