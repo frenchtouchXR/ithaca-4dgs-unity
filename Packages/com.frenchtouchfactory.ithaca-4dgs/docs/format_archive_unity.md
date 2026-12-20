@@ -66,6 +66,39 @@ Aucun champ de `partage.json` ne doit plus commencer par `http://` ou `https://`
    - Le dossier `<nom>` est le titre, simplifié.
 3. Écrit le `partage.json` local, importe les GLB et les sons dans Unity, puis construit la scène `<nom>.unity`.
 
+## Ciels (segments « ciel »)
+
+Depuis le 20/12/2026, `montage.json` peut contenir des segments de ciel procédural (onglet « Ciel » de Mes Montages, `orchestrateur/site/montages/ciel.js`). Ce sont des segments de la timeline comme les autres : aucun fichier en plus dans l'archive, rien de changé dans `partage.json`.
+
+```json
+{ "id": "…", "k": "ciel", "g": "couchant", "nom": "Couchant", "a": 4, "b": 10, "p": "<piste>",
+  "lum": 1, "rot": 0, "nuages": 0.3, "vitN": 1, "brume": 0.35, "etoiles": 0, "teinte": "#ffffff", "eclaire": true,
+  "effets": [ { "type": "fondu", "sens": "entree", "d": 1 } ] }
+```
+
+| champ | sens | absent |
+|---|---|---|
+| `g` | genre : `bleu`, `nuageux`, `couvert`, `orage`, `brume`, `zenith`, `aube`, `couchant`, `etoiles`, `lune`, `voielactee`, `aurore` | `bleu` (genre inconnu aussi) |
+| `lum` | luminosité du ciel et de ses lumières (1 = neutre) | 1 (0 aussi) |
+| `rot` | rotation du ciel, degrés (astre, étoiles, nuages) | 0 |
+| `nuages` | couverture nuageuse 0–1 | 0 |
+| `vitN` | vitesse des nuages (1 = celle du site) | 1 |
+| `brume` | brume d'horizon 0–1 | 0 |
+| `etoiles` | étoiles 0–1 | 0 |
+| `teinte` | `#rrggbb` multiplié au ciel et à ses lumières (blanc = neutre) | blanc |
+| `eclaire` | le ciel éclaire la scène : ambiante ciel → sol + soleil ou lune | `true` |
+| `effets` | seuls les fondus (`fondu`, entrée / sortie) s'appliquent au ciel ; les fondus enchaînés (`enchaines`) aussi | — |
+
+Les couleurs et les astres de chaque genre sont la table `CIELS` de `ciel.js`, recopiée à l'identique dans `Runtime/Montage/MontageCiel.cs` (`CielsMontage`).
+
+L'importeur crée :
+- un objet « Ciel · <nom> » par segment (`MontageSegment`, genre `Ciel`, réglages ci-dessus) ; si le genre a un astre (soleil ou lune), une `Light` directionnelle sur cet objet ;
+- un composant `MontageCiel` sur la racine du montage, le matériau `Assets/ITHACA/Montages/<nom>/Ciel.mat` (shader `ITHACA/Ciel Montage`) en `RenderSettings.skybox`, la caméra en fond « Skybox ».
+
+À la lecture (édition, Play, constructions), comme `cielA` / `lumieresA` du site :
+- ciels présents à `t` : segments visibles (étendue des fondus enchaînés comprise), triés par début. Les deux plus récents sont dessinés dans la même passe. Le plus récent apparaît pendant le chevauchement (`(t − a₂) / (min(b₁, b₂) − a₂)`). Les fondus mélangent le ciel au fond (couleur de fond de la caméra) ;
+- lumières : seul le ciel le plus récent éclaire, s'il a `eclaire`. Son ambiante ciel → sol (intensité × (1 + 0,25 × nuages)) s'ajoute aux segments « ambiante ». Son astre est une directionnelle : rx = −hauteur, ry = direction + `rot`, même convention que les lumières « soleil ». Intensité astre × `lum` × fondu × (1 − 0,75 × nuages), ombres si nuages < 0,85, douceur 0,2 + 0,6 × nuages. Les gaussiennes « éclairées » la reçoivent comme les autres lumières (`Gaussian4DUnityLights`).
+
 ## Liste de suppressions de gaussiennes
 
 Le site enregistre une liste de suppressions non destructive, réglée par le propriétaire avec le « Sélecteur de gaussiennes » (Mes données ▸ Cadrer). Sa copie `productions/<prod>/suppressions.json` est un fichier de l'archive comme les autres : `{"v": 1, "sequences": {<nom du fichier de la séquence ou de la scène>: {"n", "octets", "empreinte", "nombre", "plages"}}}`. Le format est décrit dans `Runtime/Utils/GaussianRemovals.cs`.

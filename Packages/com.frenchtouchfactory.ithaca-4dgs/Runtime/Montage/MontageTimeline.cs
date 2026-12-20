@@ -11,6 +11,8 @@
 // jeu est relancée à chaque mise à jour de l'éditeur tant qu'il y a du nouveau (chargement, lecture, temps changé).
 // Avant un enregistrement de la scène, à l'entrée en Play et à la désactivation : état neutre (modèles visibles,
 // lumières à leur intensité, matériaux d'origine) et vidéos fermées (mémoire GPU rendue, rien d'enregistré).
+// Ciels (20/12/2026) : MontageCiel de la racine (skybox, soleil ou lune du ciel affiché) réglé à chaque image ; l'ambiante
+// du ciel affiché s'ajoute à celle des segments « ambiante ».
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -34,7 +36,7 @@ namespace GaussianSplatting4D.Runtime
         [Tooltip("Lecture au lancement (Play)")] public bool lecture = true;
         public bool boucle = true;
         [Tooltip("Temps arrêté tant qu'une vidéo visible charge (au plus 30 s)")] public bool attendreChargement = true;
-        [Tooltip("Ambiante de la scène pilotée par les segments « ambiante » du montage (RenderSettings)")] public bool piloterAmbiante;
+        [Tooltip("Ambiante de la scène pilotée par les segments « ambiante » et les ciels du montage (RenderSettings)")] public bool piloterAmbiante;
         [Tooltip("Dossier du projet à l'import : chemins des fichiers retrouvés hors de l'éditeur (construction de test)")]
         public string racineProjet;
 
@@ -54,6 +56,7 @@ namespace GaussianSplatting4D.Runtime
         [NonSerialized] public Camera cameraRegardEdition;
 
         readonly List<MontageSegment> m_Segs = new();
+        MontageCiel m_Ciel;
         static MontageTimeline s_Actif;
         float m_TempsVu = float.NaN;
         double m_Reel, m_Activite;
@@ -118,6 +121,7 @@ namespace GaussianSplatting4D.Runtime
         {
             m_Segs.Clear();
             GetComponentsInChildren(true, m_Segs);
+            m_Ciel = GetComponent<MontageCiel>();
             foreach (var s in m_Segs) s.timeline = this;
         }
 
@@ -126,6 +130,7 @@ namespace GaussianSplatting4D.Runtime
         {
             lectureEdition = false;
             foreach (var s in m_Segs) if (s) { s.Fermer(); s.Neutre(); }
+            if (m_Ciel) m_Ciel.Neutre();
             demarre = false;
         }
 
@@ -212,10 +217,12 @@ namespace GaussianSplatting4D.Runtime
             if (!Actif) return;
             float t = temps;
             foreach (var s in m_Segs) if (s) s.Apparence(t);
+            if (m_Ciel && m_Ciel.isActiveAndEnabled) m_Ciel.Appliquer(m_Segs, t);
             if (piloterAmbiante) Ambiante(t);
         }
 
-        // ambiante : somme des segments « ambiante » visibles (intensité × fondu), dégradé ciel → sol si l'un en a un
+        // ambiante : somme des segments « ambiante » visibles (intensité × fondu), dégradé ciel → sol si l'un en a un ;
+        // plus l'ambiante du ciel affiché (dégradé ciel → sol), comme lumieresA du site
         void Ambiante(float t)
         {
             Color ciel = Color.black, sol = Color.black;
@@ -227,6 +234,11 @@ namespace GaussianSplatting4D.Runtime
                 ciel += s.couleur.linear * i;
                 sol += (s.aSol ? s.couleurSol : s.couleur).linear * i;
                 hemi |= s.aSol;
+            }
+            if (m_Ciel && m_Ciel.isActiveAndEnabled && MontageCiel.Ambiante(m_Segs, t, out var cc, out var cs))
+            {
+                ciel += cc; sol += cs;          // sol des segments sans dégradé = leur couleur : la somme reste juste
+                hemi = true;
             }
             AppliquerAmbiante(ciel, hemi ? sol : (Color?)null);
         }

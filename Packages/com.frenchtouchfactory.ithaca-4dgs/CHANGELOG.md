@@ -5,6 +5,27 @@ All notable changes to this package will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - unreleased
+
+### Montage skies (« Ciel » tab of Mes Montages)
+- Sky segments of the site (`k: "ciel"`: `g`, `lum`, `rot`, `nuages`, `vitN`, `brume`, `etoiles`, `teinte`, `eclaire`,
+  fades and crossfades) are imported: one `MontageSegment` of genre `Ciel` per segment (plus a directional `Light` when
+  the sky has a sun or a moon), a `MontageCiel` component on the montage root, the montage's `Ciel.mat` as
+  `RenderSettings.skybox`, camera background set to Skybox.
+- `Shaders/CielMontage.shader` (`ITHACA/Ciel Montage`, built-in and URP, single-pass stereo): faithful port of the
+  site's procedural sky (gradient, sun disc and halos, moon with its seas, twinkling stars, Milky Way, aurora curtains,
+  drifting fbm clouds, horizon haze, tint, brightness, rotation). Two skies in one pass for the change from one sky to
+  the next while they overlap; fades blend into the background colour. Same displayed colours as the site.
+- `Runtime/Montage/MontageCiel.cs`: the 12 skies of the site (`CielsMontage`, same values as `CIELS`), skies present at
+  `t` like the site's `cielA`, sky lights like `lumieresCiel` (only the latest sky lights the scene: sky → ground
+  ambient added to the « ambiante » segments, sun or moon as a directional light with the importer's « soleil »
+  convention, shadows below 0.85 cloud cover, softness 0.2 + 0.6 × clouds), driven by `MontageTimeline` in edit mode,
+  Play and builds. The scene's material is never modified while playing (unsaved copy, back to the asset on save / stop).
+- `docs/format_archive_unity.md`: « ciel » segments.
+- Batch test `Editor/Montage/MontageEssaiCiel.cs`: imports a small montage with four skies (overlap, fade in, fade out,
+  crossfade), checks skies, blend factors, light, shadows, ambient and directions at several times, then one capture per
+  sky.
+
 ## [0.2.3] - 2026-12-13
 
 ### Gaussian removal list: every path checked with a real list, editor assets, `.4dgs` from a share

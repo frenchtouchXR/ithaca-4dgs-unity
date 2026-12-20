@@ -16,6 +16,9 @@
 //   Même mise en place que MontagePlayer, au pivot et à l'orientation de l'AR près (ici : origine du site = origine Unity).
 //   Vérifié par VerifierRepere (journal « REPERE »).
 // Lumières : Light Unity d'intensité égale à celle du site (voir Gaussian4DUnityLights) ; portée 0 (sans limite) → 1000 m.
+// Ciels (20/12/2026) : segments « ciel » → MontageSegment de genre Ciel (+ Light directionnelle pour le soleil ou la lune
+// des ciels qui en ont un), MontageCiel sur la racine, matériau Ciel.mat (skybox « ITHACA/Ciel Montage ») dans le
+// dossier du montage, caméra en fond « Skybox » ; voir MontageCiel.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -410,7 +413,7 @@ namespace GaussianSplatting4D.Editor
         public static Quaternion Rotation(Vector3 rxyz) =>
             Quaternion.AngleAxis(-rxyz.y, Vector3.up) * Quaternion.AngleAxis(-rxyz.x, Vector3.right) * Quaternion.AngleAxis(rxyz.z, Vector3.forward);
         // direction visée d'une lumière du site ((0, 0, −1) tournée YXZ par rx, r), dans Unity
-        static Vector3 Direction(Vector3 rxyz) => Position(Quaternion.AngleAxis(rxyz.y, Vector3.up) * Quaternion.AngleAxis(rxyz.x, Vector3.right) * new Vector3(0, 0, -1)).normalized;
+        internal static Vector3 Direction(Vector3 rxyz) => Position(Quaternion.AngleAxis(rxyz.y, Vector3.up) * Quaternion.AngleAxis(rxyz.x, Vector3.right) * new Vector3(0, 0, -1)).normalized;
 
         static Color Couleur(string hex) => !string.IsNullOrEmpty(hex) && ColorUtility.TryParseHtmlString(hex, out var c) ? c : Color.white;
 
@@ -430,7 +433,7 @@ namespace GaussianSplatting4D.Editor
             {
                 if (o is not Dictionary<string, object> x) continue;
                 var k = MontageJson.Texte(x, "k");
-                if (k != "4d" && k != "3d" && k != "mod" && k != "son" && k != "lum") continue;
+                if (k != "4d" && k != "3d" && k != "mod" && k != "son" && k != "lum" && k != "ciel") continue;
                 var s = LireSeg(x, k);
                 if (s.b > s.a) segs.Add(s);
             }
@@ -455,10 +458,11 @@ namespace GaussianSplatting4D.Editor
                 B.enchainements.Add(new MontageSegment.Enchainement { jonction = A.b, duree = d, sortant = false });
             }
             float inPt = F(doc, "inPt", 0), fin = 0;
-            foreach (var s in segs) if (s.k != "lum") fin = Mathf.Max(fin, s.b);
+            foreach (var s in segs) if (s.k != "lum" && s.k != "ciel") fin = Mathf.Max(fin, s.b);
             float outPt = MontageJson.A(doc, "outPt") ? F(doc, "outPt") : fin;
             if (outPt <= inPt + 0.05f) outPt = Mathf.Max(fin, inPt + 0.05f);
-            bool eclairage = segs.Exists(s => s.k == "lum");
+            bool eclairage = segs.Exists(s => s.k == "lum" || s.k == "ciel" && MontageJson.Booleen(s.x, "eclaire", true));
+            bool ciels = segs.Exists(s => s.k == "ciel");
             int nGaussiennes = Mathf.Clamp(segs.Count(s => s.k == "4d" || s.k == "3d"), 1, 4);
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -490,7 +494,7 @@ namespace GaussianSplatting4D.Editor
             bool ombresUrp = false;
             foreach (var s in segs)
             {
-                string titre = s.k switch { "4d" => "4D", "3d" => "3DGS", "mod" => "Modèle", "son" => "Son", _ => s.g == "ambiante" ? "Ambiante" : "Lumière" };
+                string titre = s.k switch { "4d" => "4D", "3d" => "3DGS", "mod" => "Modèle", "son" => "Son", "ciel" => "Ciel", _ => s.g == "ambiante" ? "Ambiante" : "Lumière" };
                 var go = new GameObject(Unique($"{titre} · {s.nom ?? s.prod ?? s.imp ?? s.id}"));
                 go.transform.SetParent(racine.transform, false);
                 var ms = go.AddComponent<MontageSegment>();
@@ -499,7 +503,7 @@ namespace GaussianSplatting4D.Editor
                 ms.effets = (s.k == "4d" || s.k == "3d") ? s.effets.ToList() : new List<MontageEffet>();
                 ms.projette = s.op; ms.recoit = s.or; ms.ombreAR = s.ombreAR;
                 ms.regard = s.regard; ms.regardK = s.regardK; ms.regardImage = s.regardImage;
-                if (s.k != "son" && s.k != "lum")
+                if (s.k != "son" && s.k != "lum" && s.k != "ciel")
                 {
                     go.transform.localPosition = Position(s.pos);
                     go.transform.localRotation = Rotation(s.rot);
@@ -552,7 +556,28 @@ namespace GaussianSplatting4D.Editor
                         var dir = Direction(s.rot);
                         go.transform.localRotation = Quaternion.LookRotation(dir, Mathf.Abs(dir.y) > 0.99f ? Vector3.forward : Vector3.up);
                         break;
+                    case "ciel":
+                        Ciel(ms, s);
+                        break;
                 }
+            }
+            if (ciels)
+            {
+                // ciel : composant de la racine, matériau de la scène (état au début), caméra en fond « Skybox »
+                var mc = racine.AddComponent<MontageCiel>();
+                mc.fond = cam.backgroundColor;
+                mc.materiau = MateriauCiel(dossier);
+                var tous = racine.GetComponentsInChildren<MontageSegment>(true);
+                MontageCiel.Regler(mc.materiau, tous, inPt, mc.fond);
+                EditorUtility.SetDirty(mc.materiau);
+                MontageCiel.Lumieres(tous, inPt);
+                if (MontageCiel.Ambiante(tous, inPt, out var cc, out var cs))
+                {
+                    ambCiel += cc; ambSol += cs; hemi = true;
+                }
+                RenderSettings.skybox = mc.materiau;
+                cam.clearFlags = CameraClearFlags.Skybox;
+                ombresUrp |= tous.Any(m => m.genre == MontageSegment.Genre.Ciel && m.lumiere && m.lumiere.shadows != LightShadows.None);
             }
             if (eclairage) MontageTimeline.AppliquerAmbiante(ambCiel, hemi ? ambSol : (Color?)null);
             else { RenderSettings.ambientMode = AmbientMode.Flat; RenderSettings.ambientLight = new Color(0.2f, 0.2f, 0.2f); }
@@ -561,6 +586,44 @@ namespace GaussianSplatting4D.Editor
             EditorSceneManager.SaveScene(scene, chemin);
             AssetDatabase.SaveAssets();
             return chemin;
+        }
+
+        // ciel du site (ciel.js : réglage absent = 0, comme Number(x) || 0 du site ; lum et vitN absents = 1) : réglages du segment ; Light directionnelle si le ciel a un astre
+        static void Ciel(MontageSegment ms, Seg s)
+        {
+            var x = s.x;
+            ms.genre = MontageSegment.Genre.Ciel;
+            var C = CielsMontage.De(s.g);
+            if (s.g == null || !CielsMontage.Ciels.ContainsKey(s.g)) Debug.LogWarning($"MONTAGE ciel inconnu « {s.g} » : « bleu », comme le site");
+            ms.ciel = s.g != null && CielsMontage.Ciels.ContainsKey(s.g) ? s.g : "bleu";
+            ms.cielLum = F(x, "lum", 1); if (ms.cielLum == 0) ms.cielLum = 1;        // Number(s.lum) || 1
+            ms.cielRot = F(x, "rot");
+            ms.nuages = Mathf.Clamp01(F(x, "nuages"));
+            ms.vitN = F(x, "vitN", 1);
+            ms.brume = Mathf.Clamp01(F(x, "brume"));
+            ms.etoiles = Mathf.Max(0, F(x, "etoiles"));
+            ms.teinte = CielsMontage.Hex(MontageJson.Texte(x, "teinte"), Color.white);
+            ms.cielEclaire = MontageJson.Booleen(x, "eclaire", true);
+            ms.intensite = 1;
+            if (!C.aAstre || C.astre.i <= 0) return;
+            var l = ms.gameObject.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.shadowStrength = 1;
+            ms.lumiere = l;
+            ms.transform.localPosition = Vector3.zero;
+        }
+
+        /// <summary>Matériau de ciel du montage (Assets/…/Ciel.mat), recréé à chaque import.</summary>
+        static Material MateriauCiel(string dossier)
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>($"{Pkg}/Shaders/CielMontage.shader");
+            if (!shader) throw new Exception($"shader de ciel introuvable : {Pkg}/Shaders/CielMontage.shader");
+            var chemin = $"{dossier}/Ciel.mat";
+            var m = AssetDatabase.LoadAssetAtPath<Material>(chemin);
+            if (m) { m.shader = shader; return m; }
+            m = new Material(shader) { name = "Ciel" };
+            AssetDatabase.CreateAsset(m, chemin);
+            return m;
         }
 
         // modèle des lecteurs de séquences (désactivé) : rendu des gaussiennes du package, réglé comme celui de l'application

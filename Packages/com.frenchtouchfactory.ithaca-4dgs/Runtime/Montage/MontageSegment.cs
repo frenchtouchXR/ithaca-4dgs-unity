@@ -2,7 +2,7 @@
 // Segment d'un montage « Mes Montages » exporté dans une scène Unity éditable (12/12/2026, export étape 1) : un objet
 // par segment de la timeline du site (vidéo 4DGS, scène 3DGS, modèle GLB, son, lumière), placé par sa transformation ;
 // ce composant garde les réglages du segment (temps, fondus, éclairage, regard caméra, sources locales) et, en lecture
-// (Play), est piloté par MontageTimeline comme le lecteur de montages de l'application (MontagePlayer) et la page
+// (Play), est piloté par MontageTimeline (ciels : MontageCiel, 20/12/2026) comme le lecteur de montages de l'application (MontagePlayer) et la page
 // partagée du site :
 //   - temps source = srcA + (t − a)·v ; hors de la source : image tenue ;
 //   - fondus (entrée, sortie) et fondus enchaînés : opacité des gaussiennes (courbe d'épaisseur optique 5, comme
@@ -24,7 +24,7 @@ namespace GaussianSplatting4D.Runtime
     [ExecuteAlways]                       // OnDestroy en mode édition (aperçu : vidéos et matériaux de fondu libérés)
     public class MontageSegment : MonoBehaviour
     {
-        public enum Genre { Video4D, Scene3D, Modele, Son, Lumiere, Ambiante }
+        public enum Genre { Video4D, Scene3D, Modele, Son, Lumiere, Ambiante, Ciel }
 
         [Serializable]
         public struct Fondu
@@ -100,6 +100,19 @@ namespace GaussianSplatting4D.Runtime
         [Tooltip("Ambiante : couleur du sol (dégradé ciel → sol)")] public Color couleurSol = Color.white;
         public bool aSol;
         [Tooltip("Douceur des ombres (0…1) : filtrage des ombres reçues par les gaussiennes")] [Range(0, 1)] public float douceur = 0.3f;
+
+        [Header("Ciel (segments « ciel », MontageCiel)")]
+        [Tooltip("Genre du ciel du site : bleu, nuageux, couvert, orage, brume, zenith, aube, couchant, etoiles, lune, voielactee, aurore")]
+        public string ciel = "bleu";
+        [Tooltip("Luminosité (« lum », 1 = neutre)")] public float cielLum = 1;
+        [Tooltip("Rotation du ciel (degrés, « rot ») : astre, étoiles, nuages")] public float cielRot;
+        [Tooltip("Couverture nuageuse (0–1)")] [Range(0, 1)] public float nuages;
+        [Tooltip("Vitesse des nuages (« vitN », 1 = celle du site)")] public float vitN = 1;
+        [Tooltip("Brume d'horizon (0–1)")] [Range(0, 1)] public float brume;
+        [Tooltip("Étoiles (0–1)")] [Range(0, 1)] public float etoiles;
+        [Tooltip("Teinte (blanc = neutre)")] public Color teinte = Color.white;
+        [Tooltip("Le ciel éclaire la scène (« eclaire ») : ambiante ciel → sol et soleil ou lune (Light du segment), ombres comprises")]
+        public bool cielEclaire = true;
 
         // ---- état de lecture (Play)
         [NonSerialized] public MontageTimeline timeline;
