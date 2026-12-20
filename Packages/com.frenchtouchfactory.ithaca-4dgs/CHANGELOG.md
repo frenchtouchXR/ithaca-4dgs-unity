@@ -5,6 +5,21 @@ All notable changes to this package will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - unreleased
+
+### Dense gaussian shadows in URP shadow maps
+- `Shaders/GaussiennesOmbreURP.shader` (shadow of the gaussians in URP's shadow maps: main light, cascades, spots, point
+  lights): same method as the ITHACA JS player (`SPLAT_SHADOW` / shadow fragment) and the shadow atlas of the Quest
+  app, which already gave a solid shadow. Each gaussian is an oriented disc on its two largest axes (no longer a round
+  disc facing the light). Each axis is at least half a shadow-map texel, with opacity scaled by the area ratio. Coverage
+  is stochastic, with a threshold drawn per texel AND per gaussian (`opacity × exp(−r) ≥ 0.6·n + 0.002`), so
+  overlapping gaussians add up (1 − Π(1 − a)). Before, every gaussian of a texel shared the same threshold, so the
+  shadow came out sparse, in patches. URP soft shadows (PCF) of the receivers smooth the dither.
+- `Splat4DUtilities.compute`: the shadow buffer holds the centre, opacity and the two largest world axes of each
+  gaussian at the drawn time (4D, gaze and effects included), from the eigen decomposition of its covariance.
+- Batch test `Editor/Montage/MontageEssaiOmbresDenses.cs`: captures of the shadow test scene (directional + spot, spot
+  only), with and without the person's shadow, at the same time and framing.
+
 ## [0.2.4] - 2026-12-20
 
 ### Montage skies (« Ciel » tab of Mes Montages)

@@ -131,9 +131,56 @@ float4x4 _CKMat;    // repere objet -> cube unite [-1, 1]
 #define G4D_OMBRES_URP
 #include "Gaussian4DLighting.hlsl"
 
-// ombres URP des gaussiennes (12/12/2026, export Unity étape 3) : par gaussienne, centre monde, rayon (sigma monde) et
-// opacité à l'instant dessiné, lus par la passe ShadowCaster d'URP (GaussiennesOmbreURP.shader)
+// ombres URP des gaussiennes (12/12/2026, export Unity étape 3 ; 20/12/2026 : disque orienté du lecteur JS) : trois
+// float4 par gaussienne à l'instant dessiné, lus par la passe ShadowCaster d'URP (GaussiennesOmbreURP.shader) :
+// (centre monde, opacité), (A1 monde, 0), (A2 monde, 0) ; A1, A2 = les deux plus grands axes de la gaussienne (vecteur
+// propre × sigma), comme les colonnes de M = R·diag(s) que prend SPLAT_SHADOW du lecteur JS (le plus petit axe écarté)
 RWStructuredBuffer<float4> _SplatOmbre;
+
+// vecteur propre (normé) d'une matrice symétrique pour une valeur propre isolée l : produit vectoriel le plus grand de
+// deux lignes de S − l·I
+float3 OmbreVecPropre(float3x3 S, float l)
+{
+    float3 r0 = S[0] - float3(l, 0, 0), r1 = S[1] - float3(0, l, 0), r2 = S[2] - float3(0, 0, l);
+    float3 c0 = cross(r0, r1), c1 = cross(r0, r2), c2 = cross(r1, r2);
+    float d0 = dot(c0, c0), d1 = dot(c1, c1), d2 = dot(c2, c2);
+    float3 c = d0 >= d1 && d0 >= d2 ? c0 : (d1 >= d2 ? c1 : c2);
+    float d = max(d0, max(d1, d2));
+    return d > 1e-24 ? c * rsqrt(d) : float3(1, 0, 0);
+}
+
+// deux plus grands axes (vecteur propre × écart type) d'une covariance rangée comme CalcCovariance3D
+void OmbreAxes(float3 c0, float3 c1, out float3 A1, out float3 A2)
+{
+    float tr = c0.x + c1.x + c1.z;
+    A1 = 0; A2 = 0;
+    if (!(tr > 0)) return;
+    float3x3 S = float3x3(c0.x, c0.y, c0.z, c0.y, c1.x, c1.y, c0.z, c1.y, c1.z) / tr;   // normée : valeurs propres dans [0, 1]
+    // valeurs propres (méthode trigonométrique) l1 ≥ l2 ≥ l3
+    float q = 1.0 / 3.0;
+    float p1 = S[0][1] * S[0][1] + S[0][2] * S[0][2] + S[1][2] * S[1][2];
+    float3 dg = float3(S[0][0], S[1][1], S[2][2]) - q;
+    float p = sqrt((dot(dg, dg) + 2 * p1) / 6);
+    float l1 = q, l2 = q, l3 = q;
+    if (p > 1e-7)
+    {
+        float3x3 B = (S - q * float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1)) / p;
+        float r = clamp(determinant(B) * 0.5, -1, 1), phi = acos(r) / 3;
+        l1 = q + 2 * p * cos(phi); l3 = q + 2 * p * cos(phi + 2.0943951); l2 = 1 - l1 - l3;
+    }
+    // axe le plus isolé (le plus grand ou le plus petit), puis les deux autres dans le plan qui lui est perpendiculaire
+    bool grand = l1 - l2 >= l2 - l3;
+    float3 w = p > 1e-7 ? OmbreVecPropre(S, grand ? l1 : l3) : float3(0, 0, 1);
+    float3 u = normalize(cross(w, abs(w.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0))), v = cross(w, u);
+    float a = dot(u, mul(S, u)), b = dot(u, mul(S, v)), c = dot(v, mul(S, v));
+    float mid = 0.5 * (a + c), rad = length(float2(0.5 * (a - c), b));
+    float la = mid + rad, lb = max(mid - rad, 0);
+    float2 d = abs(b) > 1e-9 ? normalize(float2(b, la - a)) : (a >= c ? float2(1, 0) : float2(0, 1));
+    float3 ea = d.x * u + d.y * v, eb = -d.y * u + d.x * v;
+    float k = sqrt(tr);
+    if (grand) { A1 = w * sqrt(max(l1, 0)) * k; A2 = ea * sqrt(max(la, 0)) * k; }
+    else { A1 = ea * sqrt(max(la, 0)) * k; A2 = eb * sqrt(lb) * k; }
+}
 uint _SplatOmbreOn;
 uint _GOmbreDebug;
 
@@ -645,13 +692,16 @@ void CSCalcViewData (uint3 id : SV_DispatchThreadID)
     {
         bool coupee = centerClipPos.w == 0;     // coupée par un filtre (taille, temps, opacité, découpe, HSV, jonction)
         float aO = _JunctionSplit > 0 ? (1.0 - pow(saturate(1.0 - (float)splat.opacity), junctionW)) * opacityScale : (float)splat.opacity * opacityScale;
-        float3 so = abs((float3)splat.scale);
-        float smax = max(so.x, max(so.y, so.z)), smin = min(so.x, min(so.y, so.z)), smid = so.x + so.y + so.z - smax - smin;
-        float echelle = length(float3(_MatrixObjectToWorld[0][0], _MatrixObjectToWorld[1][0], _MatrixObjectToWorld[2][0]));
-        float sig = sqrt(smax * smid) * splatScale * echelle;
-        bool rien = coupee || aO < 1.0 / 255.0;
-        _SplatOmbre[idx * 2] = rien ? float4(0, 0, 0, 0) : float4(centerWorldPos, sig);
-        _SplatOmbre[idx * 2 + 1] = float4(rien ? 0 : saturate(aO), 0, 0, 0);
+        // disque orienté (lecteur JS, SPLAT_SHADOW) : deux plus grands axes de la covariance à l'instant (4D, regard,
+        // effets compris), passés dans le monde
+        float3 A1, A2;
+        OmbreAxes(cov3d0_4d, cov3d1_4d, A1, A2);
+        float3x3 mw = (float3x3)_MatrixObjectToWorld;
+        A1 = mul(mw, A1) * splatScale; A2 = mul(mw, A2) * splatScale;
+        bool rien = coupee || aO < 1.0 / 255.0 || dot(A1, A1) <= 0;
+        _SplatOmbre[idx * 3] = rien ? float4(0, 0, 0, 0) : float4(centerWorldPos, saturate(aO));
+        _SplatOmbre[idx * 3 + 1] = float4(rien ? 0 : A1, 0);
+        _SplatOmbre[idx * 3 + 2] = float4(rien ? 0 : A2, 0);
     }
 
     view.pos = centerClipPos;

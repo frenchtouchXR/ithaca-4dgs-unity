@@ -957,7 +957,7 @@ namespace GaussianSplatting4D.Runtime
             // ombre URP : centre, taille, opacité de chaque gaussienne
             bool ombre = m_CastUrpShadows && m_SplatCount > 0;
             if (ombre) EnsureOmbre();
-            s_OmbreVide ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 2, 16) { name = "GaussianSplatOmbreVide" };
+            s_OmbreVide ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, 3, 16) { name = "GaussianSplatOmbreVide" };
             cmb.SetComputeBufferParam(m_CSSplatUtilities, (int)KernelIndices.CalcViewData, s_OmbreId, ombre ? m_GpuOmbre : s_OmbreVide);
             cmb.SetComputeIntParam(m_CSSplatUtilities, s_OmbreOnId, ombre ? 1 : 0);
 
@@ -1047,10 +1047,10 @@ namespace GaussianSplatting4D.Runtime
         // buffer de l'ombre URP (mis à zéro à la création : rien n'ombre avant le premier calcul de vue)
         void EnsureOmbre()
         {
-            if (m_GpuOmbre != null && m_GpuOmbre.count == m_SplatCount * 2) return;
+            if (m_GpuOmbre != null && m_GpuOmbre.count == m_SplatCount * 3) return;
             m_GpuOmbre?.Dispose();
-            m_GpuOmbre = new GraphicsBuffer(GraphicsBuffer.Target.Structured, m_SplatCount * 2, 16) { name = "GaussianSplatOmbreUrp" };
-            m_GpuOmbre.SetData(new Vector4[m_SplatCount * 2]);
+            m_GpuOmbre = new GraphicsBuffer(GraphicsBuffer.Target.Structured, m_SplatCount * 3, 16) { name = "GaussianSplatOmbreUrp" };   // centre et opacité, A1, A2
+            m_GpuOmbre.SetData(new Vector4[m_SplatCount * 3]);
             m_OmbrePrete = true;
         }
         /// <summary>Diagnostic : état de l'ombre URP (demandée, données calculées, buffer).</summary>
